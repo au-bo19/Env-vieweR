@@ -1,0 +1,24 @@
+{
+  // tsc only type-checks. esbuild bundles the extension and the mock agent, and
+  // node runs the .ts tests and scripts directly (type stripping), so every file
+  // must use erasable syntax only and import siblings with their .ts extension.
+  "compilerOptions": {
+    "target": "es2023",
+    "lib": ["es2023"],
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "types": ["node"],
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "noImplicitOverride": true,
+    "noFallthroughCasesInSwitch": true,
+    "exactOptionalPropertyTypes": false,
+    "erasableSyntaxOnly": true,
+    "verbatimModuleSyntax": true,
+    "allowImportingTsExtensions": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "forceConsistentCasingInFileNames": true
+  },
+  "include": ["protocol/**/*.ts", "src/**/*.ts", "agents/mock/**/*.ts", "test/**/*.ts", "bench/**/*.ts", "webview/shared/**/*.ts", "webview/grid/core/**/*.ts", "webview/variables/rows.ts"]
+}

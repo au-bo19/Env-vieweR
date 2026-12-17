@@ -1,0 +1,129 @@
+# Env vieweR user guide
+
+Env vieweR shows the variables of your Julia and Python sessions in the side bar. It also opens tables in a fast grid that can show up to 30 million rows.
+
+Env vieweR operates like the Environment pane of RStudio. When you work in a Python or Julia REPL, a notebook or the Interactive Window, the **Variables** pane shows the contents of your session: names, types, sizes and short values. The pane updates after each command. When you open a data frame, the table viewer shows it. The table viewer scrolls through 30 million rows smoothly. It sorts, filters and searches the rows, and your session continues to operate.
+
+> **Preview.** This is version 0.1. It is tested on Windows 11 only. Linux and macOS are not tested (refer to [Limits](#limits)).
+
+## Supported sessions
+
+| Where your code runs | Language | How Env vieweR connects |
+| --- | --- | --- |
+| A terminal REPL (`python`, `ipython`) | Python 3.9 or newer | Automatically, in new terminals |
+| The Native REPL of the Python extension | Python | Automatically (`envViewer.nativeRepl.injectProcessEnv`) |
+| Jupyter notebooks and the Interactive Window | Python | Automatically, after you give access one time |
+| The Julia REPL (from the Julia extension, or a plain `julia` terminal) | Julia 1.10 or newer | After you run **Env vieweR: Enable for Julia** |
+| IJulia notebooks | Julia | Automatically, after you give access one time. IJulia must be installed |
+| A session that started before Env vieweR | Python or Julia | With **Env vieweR: Attach to Session…** |
+
+The table viewer opens these types: pandas, polars and pyarrow tables, numpy arrays, and all tables that the Julia package Tables.jl can read. These include DataFrames.
+
+Env vieweR does not change your data. It does not import a library that your session did not load itself.
+
+## Get started
+
+### Python
+
+- **Terminal REPLs.** Open a new terminal and start `python` or `ipython`. The Variables pane shows the variables of the session. A terminal that opened before the extension started needs **Attach** one time.
+- **The Native REPL.** The Native REPL connects automatically. (Shift+Enter sends code to the Native REPL when `python.REPL.sendToNativeREPL` is on.) Env vieweR puts its settings into the environment of VS Code, and the Native REPL gets this environment. If you set `envViewer.nativeRepl.injectProcessEnv` to off, use **Attach** in the Native REPL.
+- **Notebooks and the Interactive Window.** After the first cell runs, Env vieweR tells the Jupyter extension to start the Env vieweR agent in the kernel. The Jupyter extension then asks you **one time** if Env vieweR can access your kernels. Select **Allow**. To connect kernels only when you tell Env vieweR to do it, set `envViewer.jupyter.autoAttach` to off and use **Attach**.
+
+### Julia
+
+Run **Env vieweR: Enable for Julia** one time. The command adds one line to your `startup.jl` file (in `~/.julia/config/`). A comment identifies the line:
+
+```julia
+# Env vieweR: remove with "Env vieweR: Disable for Julia"
+```
+
+The line loads the agent only when VS Code started the REPL and Env vieweR is active. In all other conditions, the line does nothing. After this step, new Julia REPLs show their variables. To remove the line, run **Env vieweR: Disable for Julia**.
+
+The first time, Env vieweR precompiles the agent in the background. This takes approximately one minute. The compiled agent goes into the folder of Env vieweR, not into your `~/.julia` folder. To precompile the agent again, run **Env vieweR: Precompile Julia Agent**. Do this, for example, after you install a new Julia version.
+
+**IJulia notebooks** connect in the same way as Python notebooks. IJulia must be installed in the environment that the kernel uses. You do not need **Enable for Julia** for notebooks. If the agent is not precompiled for your Julia version, Env vieweR precompiles it before the first notebook connects. A notification shows the progress.
+
+### Sessions that started before Env vieweR: Attach
+
+1. Run **Env vieweR: Attach to Session…**. The command is also at the top of the pane.
+2. Select a session from the list. The list shows the kernel of the active notebook and all open terminals.
+
+Env vieweR then types one line into the session. This line gives the name of a single-use file that contains the connection data. The agent deletes the file immediately after it reads the file.
+
+A Julia session can use only a precompiled agent. If the agent is not precompiled for your Julia version, Attach precompiles it first. A notification shows the progress. This occurs one time for each Julia version, and you do not need **Enable for Julia** for it.
+
+For a session that is not in the list, use **Copy attach code…**. This command puts the line on the clipboard. Paste the line into the session within 60 seconds.
+
+## The Variables pane
+
+- **Follow mode.** The pane shows the session that ran code last. When more than one session is open, the pane changes when you go from one session to a different session. A notebook that you look at has priority over other sessions.
+- **The pin.** Select a session in the header, or click the pin. The pane then stays on that session until you remove the pin.
+- **Search.** Type in the search box to find a name in all sessions. Press Enter to show the session and select the variable.
+- **Expand.** You can expand lists, dicts, tuples, structs and named tuples. The pane shows 100 child items at a time.
+- **Open a table.** Double-click the table, or click the table icon on its row. **Open Table…** at the top of the pane shows all tables in all sessions.
+
+The pane gets variable lists only while it is visible. When the pane is hidden, your sessions do no work for it.
+
+## The table viewer
+
+The viewer reads only the rows on the screen. Thus, a table with 30 million rows opens as quickly as a small table.
+
+| To | Do this |
+| --- | --- |
+| Sort | Click a column header. Click again for descending order. Click a third time to remove the sort |
+| Sort by more than one column | Shift+click more headers |
+| Filter | Click the filter button (Ctrl+Shift+F). A row of filters shows below the headers: ranges for numbers and dates, checklists for categories, and text with "contains", "starts with", "equals" or a regular expression |
+| Search all columns | Ctrl+F |
+| Go to a row | Ctrl+G |
+| See the full text of a cell | Enter, or double-click |
+| Copy | Ctrl+C (Ctrl+Shift+C to include the column names), up to 100,000 cells |
+| Select all | Ctrl+A |
+| Move | Arrow keys, Page Up, Page Down, Home and End. Add Ctrl to go to the corners of the table |
+| Stop a long sort or filter | Click **Cancel** in the status bar |
+
+- **The first screen comes first.** A sort shows the first rows of the new order as soon as it knows them. The remaining part of the sort continues in the background.
+- **"Sort anyway?"** If the estimated time of a sort or filter is more than 30 seconds, the viewer asks you before it starts (`envViewer.slowOperationSeconds`).
+- **Your session continues to respond.** Sorts and filters run on background threads, on a snapshot of the data. If you run code during a sort, the table waits. The sort does not delay your command.
+- **When the data changes.** If you assign a new value to the variable, the tab shows **Data changed** and a **Reopen** button. If it is fast to apply the sort and filter again, a sorted or filtered view does this automatically. If it is not fast, the view shows a **Reapply** button.
+
+## Memory
+
+Env vieweR does not copy your table to sort it. A sorted or filtered view uses approximately **4 bytes per row** while it is open. While a sort runs, it uses **16 to 20 bytes per row**. For 30 million rows, these values are 120 MB and approximately 600 MB.
+
+Before a sort or filter starts, Env vieweR compares the memory that the operation needs with the available memory. It always keeps a reserve free. The reserve is the larger of 1 GB and 10% of the RAM (`envViewer.memoryReserveMB`). In a container, the memory limit of the container applies, not the memory of the machine. If there is not sufficient memory, the viewer tells you, for example: "Sorting needs about 600 MB; 300 MB is available." Your session does not change.
+
+**Julia in a small container.** A Julia session with DataFrames loaded uses approximately 2.4 GB. If Julia has no more memory while it compiles code, the operating system can stop Julia. In a 4 GB container, Julia has little memory left for sorts.
+
+## Settings
+
+| Setting | Default | Function |
+| --- | --- | --- |
+| `envViewer.memoryReserveMB` | `0` (automatic) | The memory, in MB, that sorts and filters always keep free. The automatic value is the larger of 1 GB and 10% of the RAM. The minimum value is 256 |
+| `envViewer.slowOperationSeconds` | `30` | A sort or filter with a longer estimated time asks you before it starts |
+| `envViewer.jupyter.autoAttach` | `true` | Connect the kernels of notebooks and the Interactive Window after a cell runs |
+| `envViewer.nativeRepl.injectProcessEnv` | `true` | Let the Native REPL connect automatically. A change applies after you reload the window |
+| `envViewer.busyTimeoutMs` | `250` | If a session does not reply within this time, the pane shows the session as busy, not as disconnected |
+| `envViewer.disconnectedGraceSeconds` | `30` | The time that a closed session stays in the list, in gray |
+
+A change to `envViewer.memoryReserveMB` or `envViewer.slowOperationSeconds` applies only to sessions that start after the change.
+
+## Limits
+
+- **Local sessions only.** Env vieweR does not support remote Jupyter servers. Remote-SSH, WSL and Dev Containers are not tested. They are designed to work, because the extension runs on the same machine as your sessions.
+- **Tested on Windows 11 only,** with Python 3.9 to 3.14 and Julia 1.10 and 1.13. Linux and macOS are not tested.
+- **Changes in place** (`df.iloc[0, 1] = 5`) do not show in an open table until you open the table again. A new value that you assign to the name shows.
+- **Columns of Python objects** (pandas `object` strings): Env vieweR converts these columns the first time that you sort them. On large tables, this takes some seconds.
+- **Julia:** The pane does not show variables in modules other than `Main`. The Pkg prompt does not tell Env vieweR when a command starts or stops.
+- The table viewer does not open arrays with three or more dimensions.
+
+## Troubleshooting
+
+- **No variables show.** Run **Env vieweR: Show Sessions**. This command shows all connected sessions. Terminals that opened before the extension started need **Attach**. For Julia, make sure that you ran **Enable for Julia**, and that the REPL started after that.
+- **"Something went wrong in Env vieweR's agent".** Click **Show Agent Logs** in the message, or run **Env vieweR: Show Agent Logs**. The log of the agent tells what failed. If you report the problem, include the log.
+- **The log of the extension** is in the Output panel, below "Env vieweR".
+- **A notebook does not connect.** The kernel must run on this machine. You must also select **Allow** in the access prompt of the Jupyter extension. To connect again, use **Attach**.
+- **To remove Env vieweR from Julia,** run **Env vieweR: Disable for Julia**. Alternatively, delete the marked line from `~/.julia/config/startup.jl`.
+
+## Privacy and security
+
+Env vieweR communicates with your sessions through a local socket. Only your user account can open this socket, and each window uses a random token. No data goes out of your machine. The agent can only read data: its protocol cannot run code or change a value. The full security notes are in `docs/SECURITY.md` in the source repository.

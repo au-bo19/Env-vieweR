@@ -1,0 +1,459 @@
+"""set_sort, set_filter and column_profile as jobs on a view.
+
+The worker thread validates the request, reads the engine columns while the session is idle, checks the
+memory budget, and starts a job. The request stays in progress until the job replies to it.
+
+- One job for each view: a new set_sort or set_filter cancels the running job, which replies with CANCELLED.
+- A sort shows its first screen (top-k) at version V+1 while the full sort runs. The pages for the rows
+  after it wait for the job. The result carries V+1. If the job is cancelled or fails after its first
+  screen, the view goes back to its old rows at V+2.
+- A filter examines only the current visible rows when the new set only makes the old set narrower.
+- A MemoryError in a job becomes TOO_LARGE (the safety net for the limits that the budget cannot see).
+- One assignment replaces the state of the view (ViewState), so that pages always read a consistent state.
+"""
+from __future__ import annotations
+
+import gc
+import json
+import time
+from array import array
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+
+from .. import config, log
+from ..errors import ProtoError, bad_request, brief
+from . import cost
+from .columns import ArrowStr, CatCol, ECol, NumCol, ObjStr, PolarsStr, PyCol, np_mod, pa_mod, unsortable
+from .filters import (Plan, check_filters, compile_plan, evaluate, invalid_regex, narrows, py_predicate,
+                      rows_of_mask, visible_rows)
+from .jobs import Cancelled, Job, run_job, spans
+from .pysort import order_values
+from .sort import FIRST_SCREEN, Spec, order, top_k
+
+CONVERT_SLICE = 1 << 16
+
+
+class ViewState:
+    """The content of a view: its sort and filter, and the visible rows (idx, else perm, else all rows)."""
+    __slots__ = ("version", "keys", "perm", "filters", "search", "mask", "count", "idx", "nrows")
+
+    def __init__(self, version: int, nrows: int, keys: Optional[list] = None, perm: Any = None, filters: Optional[list] = None,
+                 search: Optional[dict] = None, mask: Any = None, count: Optional[int] = None, idx: Any = None) -> None:
+        self.version = version
+        self.nrows = nrows
+        self.keys = keys or []
+        self.perm = perm
+        self.filters = filters or []
+        self.search = search
+        self.mask = mask
+        self.count = nrows if count is None else count
+        self.idx = idx
+
+    @property
+    def rows(self) -> Any:
+        """The visible row numbers in order, or None for all rows in table order."""
+        return self.idx if self.idx is not None else self.perm
+
+    @property
+    def nvisible(self) -> int:
+        return len(self.idx) if self.idx is not None else (self.count if self.mask is not None else self.nrows)
+
+    def bumped(self, version: int) -> "ViewState":
+        s = ViewState(version, self.nrows, self.keys, self.perm, self.filters, self.search, self.mask, self.count, self.idx)
+        return s
+
+
+class ViewJob(Job):
+    """The sort or filter of a view: its first screen and the requests that wait for it."""
+
+    def __init__(self, kind: str, busy_check: Callable[[], bool], progress: Callable[[int, int, str], None]) -> None:
+        super().__init__(kind, busy_check, progress)
+        self.first: Any = None
+        self.first_version = 0
+        self.waiting: List[Tuple[Any, Callable[[], Any]]] = []
+
+
+# ---- request parsing --------------------------------------------------------------------------------
+
+def parse_keys(columns: List[Dict[str, Any]], keys: Any) -> List[Tuple[int, bool, bool]]:
+    if type(keys) is not list:
+        raise bad_request("keys must be an array")
+    out: List[Tuple[int, bool, bool]] = []
+    seen = set()
+    for k in keys:
+        if type(k) is not dict:
+            raise bad_request("each sort key must be an object")
+        c = k.get("col")
+        if type(c) is not int or not 0 <= c < len(columns):
+            raise bad_request(f"no column {brief(c)}")
+        d, nl = k.get("desc"), k.get("nulls_last")
+        if type(d) is not bool or type(nl) is not bool:
+            raise bad_request("desc and nulls_last must be booleans")
+        if c in seen:
+            raise bad_request(f"column {brief(c)} is a sort key twice")
+        seen.add(c)
+        info = columns[c]
+        if not info.get("sortable"):
+            raise unsortable(info)
+        out.append((c, d, nl))
+    return out
+
+
+def request_key(kind: str, a: Any, b: Any = None) -> str:
+    return json.dumps([kind, a, b], sort_keys=True, default=str)
+
+
+# ---- engine columns and conversions -----------------------------------------------------------------
+
+def engine_columns(view: Any, obj: Any, cols: Sequence[int]) -> Dict[int, ECol]:
+    """The engine columns for `cols` (read on the worker while the session is idle). The function uses again
+    the converted object strings of the view."""
+    out: Dict[int, ECol] = {}
+    for c in cols:
+        conv = view.converted.get(c)
+        if conv is not None:
+            out[c] = conv
+            continue
+        f = getattr(view.source, "engine_column", None)
+        if f is None:
+            raise unsortable(view.source.columns[c])
+        out[c] = f(obj, c)
+    return out
+
+
+def string_bytes_estimate(col: ObjStr) -> int:
+    """The bytes of the Arrow copy of an object string column: from a sample of its lengths."""
+    n = col.n
+    if n == 0:
+        return 0
+    step = max(1, n // 1000)
+    tot = cnt = 0
+    for i in range(0, n, step):
+        x = col.values[i]
+        if type(x) is str:
+            tot += len(x) * 2  # UTF-8 uses up to approximately 3 bytes for each character. Most text uses approximately 1
+        cnt += 1
+    return int(tot / max(cnt, 1) * n) + 9 * n
+
+
+def to_arrow(job: Job, view: Any, c: int, col: ObjStr) -> ECol:
+    """Object strings to an Arrow large_string array, in slices of 64k rows (with a pause at busy events),
+    cached on the view. Values must be str (subclasses through str.__str__, never their own methods) or
+    missing. All other values are UNSUPPORTED. Without pyarrow: a Python list of str (PyCol)."""
+    hit = view.converted.get(c)
+    if hit is not None:
+        return hit
+    from ..adapters._common import is_missing
+    pa = pa_mod()
+    vals = col.values
+    n = col.n
+    chunks = []
+    pylist: List[Any] = []
+    for a, b in spans(n, CONVERT_SLICE):
+        job.check()
+        job.set_progress(a, n, "snapshot")
+        piece = []
+        for x in vals[a:b]:
+            if type(x) is str:
+                piece.append(x)
+            elif issubclass(type(x), str):  # not isinstance: it reads __class__, which user code can define
+                piece.append(str.__str__(x))
+            elif is_missing(x):
+                piece.append(None)
+            else:
+                raise unsortable(col.info)
+        if pa is not None:
+            chunks.append(pa.array(piece, type=pa.large_string()))
+        else:
+            pylist.extend(piece)
+    if pa is not None:
+        arr = pa.chunked_array(chunks, type=pa.large_string()).combine_chunks() if chunks else pa.array([], type=pa.large_string())
+        conv: ECol = ArrowStr(col.info, arr)
+    else:
+        conv = PyCol(col.info, pylist)
+    view.converted[c] = conv
+    return conv
+
+
+def _py_values(col: ECol) -> List[Any]:
+    """A column as a Python list (the pure-Python sort for object strings without pyarrow)."""
+    if isinstance(col, PyCol):
+        return col.values
+    if isinstance(col, NumCol):
+        vals = col.values.tolist()
+        miss = col.missing(slice(0, col.n))
+        if miss is not None:
+            for i in miss.nonzero()[0].tolist():
+                vals[i] = None
+        return vals
+    if isinstance(col, ArrowStr):
+        return col.arr.to_pylist()
+    if isinstance(col, PolarsStr):
+        return col.s.cast(__import__("sys").modules["polars"].String).to_list()
+    raise unsortable(col.info)
+
+
+# ---- estimates ------------------------------------------------------------------------------------
+
+def sort_kind(col: ECol) -> str:
+    if isinstance(col, PolarsStr):
+        return "sort_polars"
+    if isinstance(col, (ArrowStr, ObjStr)):
+        return "sort_str" if pa_mod() is not None else "sort_py"
+    if isinstance(col, PyCol):
+        return "sort_py"
+    return "sort_num"
+
+
+def sort_bytes(cols: Sequence[ECol], n: int, view: Any, keys: Sequence[Tuple[int, bool, bool]]) -> int:
+    first = cols[0]
+    k = sort_kind(first)
+    per = cost.PEAK["sort_str"] if k in ("sort_str", "sort_py") else cost.PEAK["sort_polars"] if k == "sort_polars" else cost.PEAK["sort_num"]
+    need = int(per * n)
+    for (c, _, _), col in zip(keys, cols):
+        if isinstance(col, ObjStr) and c not in view.converted and pa_mod() is not None:
+            need += 2 * string_bytes_estimate(col)
+    return need
+
+
+# ---- jobs -------------------------------------------------------------------------------------------
+
+def _visible_fn(mask: Any) -> Optional[Callable[[int, int], Any]]:
+    if mask is None:
+        return None
+    np = np_mod()
+    return lambda a, b: np.unpackbits(mask[a >> 3:(b + 7) >> 3], bitorder="little")[: b - a].astype(bool)
+
+
+def _finish(view: Any, job: ViewJob, ctx: Any, result: Any, err: Optional[BaseException], est_bytes: int, verb: str) -> None:
+    """Commits or reverts, replies to the request, and releases the requests that wait for the job."""
+    if job.cancelled and err is None:
+        err = Cancelled(job.reason)
+    if err is None:
+        view.state = result
+    elif job.first is not None:
+        view.state = view.state.bumped(job.first_version + 1)  # revert, with a new version
+    if isinstance(err, MemoryError):
+        gc.collect()
+        err = cost.out_of_memory(max(est_bytes, 1), verb)
+        log.warn(f"{job.kind} on {view.id}: MemoryError, answered TOO_LARGE")
+    job.first = None
+    if view.job is job:
+        view.job = None
+    waiting, job.waiting = job.waiting, []
+    for wctx, fn in waiting:
+        wctx.later(fn)
+    if err is None:
+        st = view.state
+        ctx.reply(result={"view_version": st.version, "nrows_visible": st.nvisible, "nrows_total": st.nrows})
+    elif isinstance(err, Cancelled):
+        ctx.reply(error=ProtoError("CANCELLED", "Cancelled."))
+    elif isinstance(err, ProtoError):
+        ctx.reply(error=err)
+    else:
+        log.exception_of(err, f"{job.kind} on {view.id} failed")
+        ctx.reply(error=ProtoError("INTERNAL", f"The agent failed: {type(err).__name__}."))
+
+
+def start_sort(view: Any, obj: Any, keys: List[Tuple[int, bool, bool]], raw_keys: Any, ctx: Any, busy_check: Callable[[], bool]) -> "ViewJob":
+    st: ViewState = view.state
+    n = st.nrows
+    key = request_key("sort", raw_keys)
+    confirmed = view.conf.confirmed(key)
+    cols = engine_columns(view, obj, [k[0] for k in keys]) if keys else {}
+    est = sort_bytes([cols[k[0]] for k in keys], n, view, keys) + int(cost.KEPT["sort"] * n) if keys else 0
+    if keys:
+        cost.check_memory(est, "Sorting")
+    if view.job is not None:
+        view.job.cancel("Replaced by a newer request.")
+    job = ViewJob("sort", busy_check, ctx.progress)
+    view.job = job
+
+    def body(job: ViewJob) -> ViewState:
+        t0 = time.monotonic()
+        if not keys:
+            idx = None
+            if st.mask is not None:
+                idx = rows_of_mask(job, st.mask, st.count, n) if np_mod() is not None else st.idx
+            return ViewState(st.version + 1, n, [], None, st.filters, st.search, st.mask, st.count, idx)
+        conv_cache: Dict[int, ECol] = {}
+
+        def convert(col: ECol) -> ECol:
+            if isinstance(col, ObjStr):
+                for c, x in cols.items():
+                    if x is col:
+                        if c not in conv_cache:
+                            conv_cache[c] = to_arrow(job, view, c, col)
+                        return conv_cache[c]
+            return col
+
+        specs = [Spec(convert(cols[c]), d, nl) for c, d, nl in keys]
+        kind = sort_kind(specs[0].col)
+        python = np_mod() is None or any(isinstance(s.col, PyCol) for s in specs)
+        if not confirmed:
+            if not python and cost.needs_calibration(kind, n):
+                np = np_mod()
+                t1 = time.monotonic()
+                order(job, specs, np.arange(cost.CALIBRATE_ROWS, dtype=np.int32), convert)
+                cost.calibrated(kind, cost.CALIBRATE_ROWS, time.monotonic() - t1)
+            ms = cost.estimate_ms(kind, n)
+            if ms > config.TOO_SLOW_MS:
+                view.conf.refuse(key)
+                raise cost.too_slow(ms, "Sorting")
+        if python:
+            perm = _py_sort(job, specs, n)
+        else:
+            fs = None
+            if n > 4 * FIRST_SCREEN:
+                fs = top_k(job, specs, _visible_fn(st.mask), FIRST_SCREEN, convert)
+            if fs is not None:
+                job.first_version = st.version + 1
+                job.first = fs
+                ctx.progress(len(fs), st.nvisible, "first_screen")
+            perm = order(job, specs, None, convert)
+        idx = None
+        if st.mask is not None:
+            idx = visible_rows(job, st.mask, st.count, perm, n) if np_mod() is not None else array("i", [r for r in perm if st.mask[r]])
+        cost.observe(kind, n, time.monotonic() - t0 - job.paused_s)
+        return ViewState(st.version + 1, n, [{"col": c, "desc": d, "nulls_last": nl} for c, d, nl in keys], perm,
+                         st.filters, st.search, st.mask, st.count, idx)
+
+    run_job(job, body, lambda r, e: _finish(view, job, ctx, r, e, est, "Sorting"))
+    return job
+
+
+def _py_sort(job: Job, specs: Sequence[Spec], n: int) -> Any:
+    keys = [_py_values(s.col) for s in specs]
+    o = order_values(keys, [(s.desc, s.nulls_last) for s in specs], job)
+    np = np_mod()
+    return np.asarray(o, dtype=np.int32) if np is not None else array("i", o)
+
+
+def start_filter(view: Any, obj: Any, filters: List[Dict[str, Any]], search: Optional[Dict[str, Any]], ctx: Any,
+                 busy_check: Callable[[], bool]) -> "ViewJob":
+    st: ViewState = view.state
+    n = st.nrows
+    infos = view.source.columns
+    if search is not None and not search.get("text"):
+        search = None
+    fcols = sorted({f["col"] for f in filters})
+    scols = [c for c, i in enumerate(infos) if search and i.get("filterable")
+             and i.get("logical_type") in ("string", "categorical", "int8", "int16", "int32", "int64", "uint8", "uint16",
+                                           "uint32", "uint64", "float32", "float64", "date", "datetime")]
+    cols = engine_columns(view, obj, sorted(set(fcols) | set(scols)))
+    est = int(cost.PEAK["filter"] * n + cost.KEPT["filter_visible"] * n)
+    for c, col in cols.items():
+        if isinstance(col, ObjStr) and pa_mod() is not None:
+            est += 2 * string_bytes_estimate(col)
+    cost.check_memory(est, "Filtering")
+    key = request_key("filter", filters, search)
+    confirmed = view.conf.confirmed(key)
+    if view.job is not None:
+        view.job.cancel("Replaced by a newer request.")
+    job = ViewJob("filter", busy_check, ctx.progress)
+    view.job = job
+    phase = "search" if search and not filters else "filter"
+
+    def body(job: ViewJob) -> ViewState:
+        t0 = time.monotonic()
+        if not filters and not search:
+            return ViewState(st.version + 1, n, st.keys, st.perm, [], None, None, None, None)
+        python = np_mod() is None or any(isinstance(c, PyCol) for c in cols.values())
+        ecols = dict(cols)
+        for c, col in cols.items():
+            if isinstance(col, ObjStr):
+                ecols[c] = to_arrow(job, view, c, col)
+                python = python or isinstance(ecols[c], PyCol)
+        if python:
+            pcs = {c: (x if isinstance(x, PyCol) else PyCol(x.info, _py_values(x), getattr(x, "levels", None))) for c, x in ecols.items()}
+            pred = py_predicate({c: pcs[c] for c in fcols}, filters, search, {c: pcs[c] for c in scols})
+            if not confirmed and cost.estimate_ms("filter_py", n) > config.TOO_SLOW_MS:
+                view.conf.refuse(key)
+                raise cost.too_slow(cost.estimate_ms("filter_py", n), "Filtering")
+            mask = bytearray(n)
+            rows = []
+            for r in range(n):
+                if r % 16 == 0:  # often: a regular expression can take a long time for each row (Python re backtracks)
+                    job.check()
+                    if r % 65536 == 0:
+                        job.set_progress(r, n, phase)
+                if pred(r):
+                    mask[r] = 1
+                    rows.append(r)
+            np = np_mod()
+            if np is not None:
+                # With numpy, the mask is always packed bits (sorts use it again).
+                bits = np.packbits(np.frombuffer(bytes(mask), dtype=np.uint8).astype(bool), bitorder="little")
+                idx = visible_rows(job, bits, len(rows), st.perm, n)
+                return ViewState(st.version + 1, n, st.keys, st.perm, filters, search, bits, len(rows), idx)
+            if st.perm is not None:
+                idx = array("i", [r for r in st.perm if mask[r]])
+            else:
+                idx = array("i", rows)
+            return ViewState(st.version + 1, n, st.keys, st.perm, filters, search, mask, len(idx), idx)
+        plan = compile_plan({c: ecols[c] for c in fcols}, filters, search, {c: ecols[c] for c in scols})
+        rows = None
+        if st.mask is not None and narrows(st.filters, st.search, filters, search):
+            rows = rows_of_mask(job, st.mask, st.count, n)
+        mask, count = evaluate(job, plan, n, rows, phase)
+        idx = visible_rows(job, mask, count, st.perm, n)
+        cost.observe("filter_num", n if rows is None else len(rows), time.monotonic() - t0 - job.paused_s)
+        return ViewState(st.version + 1, n, st.keys, st.perm, filters, search, mask, count, idx)
+
+    run_job(job, body, lambda r, e: _finish(view, job, ctx, r, e, est, "Filtering"))
+    return job
+
+
+def check_regex(view: Any, obj: Any) -> Callable[[int, str, bool], None]:
+    """Validates a regular expression in the dialect of the engine that will run it."""
+    import re
+
+    def check(c: int, text: str, cs: bool) -> None:
+        col = engine_columns(view, obj, [c])[c]
+        if isinstance(col, CatCol) or isinstance(col, PyCol) or (isinstance(col, ObjStr) and pa_mod() is None):
+            try:
+                re.compile(text)
+            except re.error as e:
+                raise invalid_regex(e) from None
+        elif isinstance(col, (ArrowStr, ObjStr)):
+            pa = pa_mod()
+            from .columns import pc_mod
+            try:
+                pc_mod().match_substring_regex(pa.array(["x"]), text, ignore_case=not cs)
+            except Exception as e:  # noqa: BLE001 - pyarrow.lib.ArrowInvalid
+                raise invalid_regex(str(e).replace("Invalid regular expression: ", "")) from None
+        elif isinstance(col, PolarsStr):
+            pl = __import__("sys").modules["polars"]
+            try:
+                pl.Series(["x"]).str.contains(("" if cs else "(?i)") + text)
+            except Exception as e:  # noqa: BLE001 - polars ComputeError
+                raise invalid_regex(str(e)) from None
+    return check
+
+
+def start_profile(view: Any, obj: Any, c: int, kind: str, ctx: Any, busy_check: Callable[[], bool], register: Callable[[Job], None]) -> None:
+    from .profile import check, profile
+    col = engine_columns(view, obj, [c])[c]
+    check(col, kind)
+    job = Job("profile", busy_check, ctx.progress)
+    register(job)
+
+    def body(job: Job) -> Dict[str, Any]:
+        if np_mod() is None and not isinstance(col, PyCol):
+            raise ProtoError("UNSUPPORTED", "This column can't be profiled without numpy.")
+        return profile(job, col, kind)
+
+    def done(r: Any, e: Optional[BaseException]) -> None:
+        if e is None and not job.cancelled:
+            view.profiles[(c, kind)] = r
+            ctx.reply(result=r)
+        elif isinstance(e, ProtoError):
+            ctx.reply(error=e)
+        elif e is None or isinstance(e, Cancelled):
+            ctx.reply(error=ProtoError("CANCELLED", "Cancelled."))
+        elif isinstance(e, MemoryError):
+            ctx.reply(error=cost.out_of_memory(int(cost.PEAK["profile"] * view.state.nrows) + 1, "The profile"))
+        else:
+            log.exception_of(e, "column_profile failed")
+            ctx.reply(error=ProtoError("INTERNAL", f"The agent failed: {type(e).__name__}."))
+
+    run_job(job, body, done)

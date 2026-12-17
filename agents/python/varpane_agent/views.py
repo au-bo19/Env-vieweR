@@ -1,0 +1,271 @@
+"""Open table views: get_page, get_cell, close_view, and the stale state (view_stale).
+
+A view holds its table through a weak reference when the type permits it (pandas, polars, numpy
+and pyarrow objects permit it). Thus Python frees a frame that the user deletes or gives a new value, also
+while its tab is open. The Source of the adapter also holds no reference to the object.
+
+The stale state (checked at idle events, and before the first page of each generation):
+- the object was freed                       -> view_stale "removed", requests get STALE;
+- the same object, a new shape or new column types -> view_stale "shape_changed", requests get STALE;
+- the path now gives a different object      -> view_stale "data_changed". Pages continue to come from
+                                                the old object while it is alive.
+
+A view also has a sort and a filter (engine/viewjobs.py). Its ViewState holds the visible rows
+(idx, else perm, else all rows). Pages get those rows from each column (Source.write_rows) and carry
+row_ids and nrows_visible. While a sort job shows its first screen, the pages of the first rows come
+from it at the provisional version, and the pages after the first screen wait for the job.
+"""
+
+from __future__ import annotations
+
+import weakref
+from typing import Any, Callable, Dict, List, Optional, Tuple
+
+from . import config, log
+from .deferred import DEFERRED
+from .engine.cost import Confirmations
+from .engine.viewjobs import ViewState
+from .errors import ProtoError, bad_request, brief
+from .page import PageWriter
+
+
+class View:
+    __slots__ = ("id", "path", "ref", "source", "fp", "stale", "notified", "checked_gen",
+                 "state", "job", "conf", "profiles", "converted")
+
+    def __init__(self, vid: str, path: list, obj: Any, source: Any) -> None:
+        self.id = vid
+        self.path = path
+        # The view holds a top-level variable through a weak reference, so a delete frees it. A value from a
+        # longer path (a DataFrame column opened from the pane) is often a temporary object that only the view
+        # refers to. Thus the view holds it through a strong reference. It shares the data of its parent.
+        self.ref: Callable[[], Any]
+        if len(path) == 1:
+            try:
+                self.ref = weakref.ref(obj)
+            except TypeError:
+                self.ref = lambda o=obj: o
+        else:
+            self.ref = lambda o=obj: o
+        self.source = source
+        self.fp = source.fingerprint(obj) if len(path) == 1 else source.shape_key(obj)
+        self.state = ViewState(1, source.nrows)
+        self.job: Any = None                  # the running sort or filter (engine/viewjobs.py)
+        self.conf = Confirmations()           # TOO_SLOW, then the same request confirms
+        self.profiles: Dict[Any, Any] = {}    # column_profile results
+        self.converted: Dict[int, Any] = {}   # object strings, converted to Arrow
+        self.stale: Optional[str] = None      # "removed" | "shape_changed" while requests fail
+        self.notified: Optional[str] = None   # the last reason sent in view_stale
+        self.checked_gen = -1
+
+
+# Integers in headers stay below 2^53 (protocol/README.md). A row_start of 2^53 was sent back in the page
+# header, which then broke the schema (found by the fuzz test).
+MAX_COUNT = 2 ** 53 - 1
+
+
+def _int(x: Any, what: str, lo: int = 0, hi: Optional[int] = MAX_COUNT) -> int:
+    if type(x) is not int or x < lo or (hi is not None and x > hi):
+        raise bad_request(what)
+    return x
+
+
+class Views:
+    def __init__(self) -> None:
+        self.views: Dict[str, View] = {}
+        self._next = 1
+
+    @property
+    def version(self) -> int:
+        return self.state.version
+
+    def clear(self) -> None:
+        for v in self.views.values():
+            if v.job is not None:
+                v.job.cancel("The connection closed.")
+        self.views.clear()
+
+    def open(self, path: list, obj: Any, adapter: Any) -> Dict[str, Any]:
+        source = adapter.open(obj)
+        vid = f"v{self._next}"
+        self._next += 1
+        v = View(vid, path, obj, source)
+        self.views[vid] = v
+        return {"view_id": vid, "view_version": v.state.version, "nrows": source.nrows, "ncols": len(source.columns), "columns": source.columns}
+
+    def get(self, p: Dict[str, Any]) -> View:
+        vid = p.get("view_id")
+        if type(vid) is not str:
+            raise bad_request("view_id must be a string")
+        v = self.views.get(vid)
+        if v is None:
+            raise ProtoError("NOT_FOUND", f"No view {brief(vid, quote=False)}.")
+        return v
+
+    def close(self, p: Dict[str, Any]) -> None:
+        v = self.get(p)
+        if v.job is not None:
+            v.job.cancel("The view was closed.")
+        del self.views[v.id]
+
+    # ---- staleness ---------------------------------------------------------------------------
+
+    def check(self, v: View, resolve: Callable[[list], Any], generation: int, notify: bool = True) -> Optional[str]:
+        """Checks one view again. Returns a new reason to send in view_stale, or None. Requests check
+        with notify=False: they send no event, so the reason stays new for the check at the idle event, which
+        sends it. (A request that found the table freed used it before, and no view_stale came.)"""
+        v.checked_gen = generation
+        obj = v.ref()
+        reason: Optional[str] = None
+        if len(v.path) > 1:
+            # Derived values are new objects at each lookup: compare the object that the path gives now.
+            try:
+                cur = resolve(v.path)
+                fp = v.source.shape_key(cur)
+            except BaseException:
+                cur, fp = None, None
+            if cur is None:
+                reason = "removed"
+            elif fp != v.fp:
+                v.stale = reason = "shape_changed"
+            if reason is not None and reason != v.notified:
+                if notify:
+                    v.notified = reason
+                return reason
+            return None
+        if obj is None:
+            v.stale = reason = "removed"
+        else:
+            try:
+                fp = v.source.fingerprint(obj)
+            except BaseException:
+                fp = None
+            if fp != v.fp:
+                v.stale = reason = "shape_changed"
+            else:
+                try:
+                    cur = resolve(v.path)
+                except BaseException:
+                    cur = None
+                if cur is not obj:
+                    reason = "data_changed"
+        if reason is not None and reason != v.notified:
+            if notify:
+                v.notified = reason
+            return reason
+        return None
+
+    def check_all(self, resolve: Callable[[list], Any], generation: int) -> List[Tuple[str, str]]:
+        out = []
+        for v in list(self.views.values()):
+            try:
+                r = self.check(v, resolve, generation)
+            except BaseException:
+                log.exception(f"staleness check of {v.id} failed")
+                r = None
+            if r:
+                out.append((v.id, r))
+        return out
+
+    def _changed(self, v: View, obj: Any) -> bool:
+        try:
+            fp = v.source.fingerprint(obj) if len(v.path) == 1 else v.source.shape_key(obj)
+        except BaseException:
+            return True
+        return fp != v.fp
+
+    def live(self, v: View) -> Any:
+        if v.stale is not None:
+            msg = "The variable was removed." if v.stale == "removed" else "The table changed shape; reopen it."
+            raise ProtoError("STALE", msg)
+        obj = v.ref()
+        if obj is None:
+            v.stale = "removed"
+            raise ProtoError("STALE", "The variable was removed.")
+        return obj
+
+    # ---- requests ----------------------------------------------------------------------------
+
+    def _rows(self, v: View, need: Any, ctx: Any, answer: Any) -> Any:
+        """(row mapping, version, nvisible) for a request. DEFERRED when it must wait for a sort job
+        after its first screen (`need(first)` tells if the first screen covers the request)."""
+        job = v.job
+        st = v.state
+        if job is not None and job.first is not None and not job.done.is_set():
+            first = job.first
+            if need(first) or len(first) >= st.nvisible:
+                return first, job.first_version, st.nvisible
+            if ctx is not None:
+                job.waiting.append((ctx, answer))
+                if not job.done.is_set():
+                    return DEFERRED
+                job.waiting.remove((ctx, answer))  # the job completed in the meantime
+                st = v.state
+        return st.rows, st.version, st.nvisible
+
+    def get_page(self, v: View, p: Dict[str, Any], ctx: Any = None) -> Any:
+        start = _int(p.get("row_start"), "row_start must be a non-negative integer")
+        count = _int(p.get("row_count"), f"row_count must be an integer from 0 to {config.PAGE_MAX_ROWS}", 0, config.PAGE_MAX_ROWS)
+        cols = p.get("columns")
+        ncols = len(v.source.columns)
+        if type(cols) is not list or not all(type(c) is int and 0 <= c < ncols for c in cols):
+            raise bad_request("columns must be valid column indices")
+        dk = p.get("dicts_known")
+        if dk is None:
+            dk = {}
+        elif type(dk) is not dict:
+            raise bad_request("dicts_known must be an object")
+        r = self._rows(v, lambda first: start + count <= len(first), ctx, lambda: self.get_page(v, p, None))
+        if r is DEFERRED:
+            return DEFERRED
+        rows, version, nvisible = r
+        obj = self.live(v)
+        avail = nvisible if rows is None else min(nvisible, len(rows))
+        n = max(0, min(count, avail - start))
+        w = PageWriter(n)
+        ids = rows[start:start + n] if rows is not None and n > 0 else None
+        if n:
+            try:
+                for c in cols:
+                    if ids is None:
+                        v.source.write_column(obj, w, c, start, n, dk)
+                    else:
+                        v.source.write_rows(obj, w, c, ids, dk)
+            except ProtoError:
+                raise
+            except BaseException:
+                # A different thread, or user code between GIL switches, can change the table while
+                # the agent reads it: then the reply is STALE, not a crash.
+                if self._changed(v, obj):
+                    v.stale = "shape_changed"
+                    raise ProtoError("STALE", "The table changed while it was being read; reopen it.") from None
+                raise
+        else:
+            for c in cols:
+                w.columns.append({"col": c, "encoding": "u8", "values": {"offset": 0, "length": 0}})
+        header = {"view_id": v.id, "view_version": version, "row_start": start, "row_count": n,
+                  "nrows_visible": nvisible, "columns": w.columns}
+        if rows is not None:
+            header["row_ids"] = w.row_ids(ids if ids is not None else [])
+        return header, w.parts
+
+    def get_cell(self, v: View, p: Dict[str, Any], ctx: Any = None) -> Any:
+        row = _int(p.get("row"), "row must be a non-negative integer")
+        col = _int(p.get("col"), "col out of range", 0, len(v.source.columns) - 1)
+        mb = _int(p.get("max_bytes"), "max_bytes must be a positive integer", 1)
+        r = self._rows(v, lambda first: row < len(first), ctx, lambda: (self.get_cell(v, p, None), None))
+        if r is DEFERRED:
+            return DEFERRED
+        rows, _, nvisible = r
+        if row >= nvisible:
+            raise bad_request("row out of range")
+        obj = self.live(v)
+        text = v.source.cell_text(obj, int(rows[row]) if rows is not None else row, col)
+        if text is None:
+            text = "NA"
+        b = text.encode("utf-8", "replace")
+        limit = min(mb, config.GET_CELL_MAX_BYTES)
+        if len(b) <= limit:
+            return {"text": text, "truncated": False}
+        from .page import cut_utf8
+        return {"text": cut_utf8(b, limit).decode("utf-8", "replace"), "truncated": True}

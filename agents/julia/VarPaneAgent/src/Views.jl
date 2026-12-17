@@ -1,0 +1,587 @@
+# Open table views: get_page, get_cell, close_view, and the stale state (view_stale).
+#
+# The view holds a top-level mutable value (DataFrame, Vector, Arrow.Table) through a WeakRef, so that Julia can
+# free a frame that the user deletes or gives a new value, also while its tab is open. The view holds immutable
+# values and values from a longer path through a strong reference. The Source also holds no reference to the table.
+#
+# The stale state (checked at idle events, and before the first page of each generation):
+# - the object was collected                   -> "removed", requests get STALE;
+# - the same object, a new shape or new element types -> "shape_changed", requests get STALE;
+# - the path now gives a different object      -> "data_changed". Pages continue to come from the old object.
+# Julia frees objects at the GC, not at a new binding: `df = nothing` first gives data_changed, then removed after a GC.
+#
+# A view also has a sort and a filter. Its ViewState holds the visible rows (idx, else perm, else all rows). One
+# atomic assignment replaces it, so that a page always reads a consistent state. While a sort job shows its first
+# screen, the pages of the first rows come from it at the provisional version, and the pages after it wait for the job.
+
+"""The content of a view: its sort and filter, and the visible rows."""
+struct ViewState
+    version::Int
+    nrows::Int
+    keys::Vector{Any}
+    perm::Union{Nothing,Vector{Int32}}
+    filters::Vector{Any}
+    search::Any                         # Dict or nothing
+    mask::Union{Nothing,BitVector}
+    count::Int
+    idx::Union{Nothing,Vector{Int32}}
+end
+ViewState(version::Int, nrows::Int) = ViewState(version, nrows, Any[], nothing, Any[], nothing, nothing, nrows, nothing)
+state_rows(st::ViewState) = st.idx !== nothing ? st.idx : st.perm
+state_nvisible(st::ViewState) = st.idx !== nothing ? length(st.idx) : st.nrows
+bumped(st::ViewState, version::Int) = ViewState(version, st.nrows, st.keys, st.perm, st.filters, st.search, st.mask, st.count, st.idx)
+
+mutable struct View
+    id::String
+    path::Vector{Any}
+    ref::Any            # WeakRef, or a RefValue{Any} (strong)
+    derived::Bool       # from a longer path: compared only by shape key
+    source::Source
+    fp::Any
+    stale::Union{Nothing,String}
+    notified::Union{Nothing,String}
+    checked_gen::Int
+    @atomic state::ViewState
+    @atomic job::Union{Nothing,Job}
+    refused::Union{Nothing,Tuple{String,Float64}}   # TOO_SLOW, then the same request confirms
+    profiles::Dict{Any,Any}
+end
+
+function View(id::String, path::Vector{Any}, @nospecialize(x), source::Source)
+    derived = length(path) > 1
+    ref = !derived && ismutable(x) ? WeakRef(x) : Ref{Any}(x)
+    fp = derived ? src_shape_key(source, x) : src_fingerprint(source, x)
+    View(id, path, ref, derived, source, fp, nothing, nothing, -1, ViewState(1, src_nrows(source)), nothing, nothing, Dict{Any,Any}())
+end
+
+view_version(v::View) = (@atomic v.state).version
+
+view_obj(v::View) = v.ref isa WeakRef ? v.ref.value : v.ref[]
+
+mutable struct Views
+    views::Dict{String,View}
+    next::Int
+end
+Views() = Views(Dict{String,View}(), 1)
+function Base.empty!(vs::Views)
+    for v in values(vs.views)
+        j = @atomic v.job
+        j === nothing || cancel!(j, "The connection closed.")
+    end
+    empty!(vs.views)
+    vs
+end
+
+function open_view!(vs::Views, path::Vector{Any}, @nospecialize(x), a::Adapter)
+    source = adapter_open(a, x)
+    id = "v$(vs.next)"
+    vs.next += 1
+    v = View(id, path, x, source)
+    vs.views[id] = v
+    Dict{String,Any}("view_id" => id, "view_version" => view_version(v), "nrows" => src_nrows(source),
+        "ncols" => length(src_columns(source)), "columns" => src_columns(source))
+end
+
+function get_view(vs::Views, p::Dict{String,Any})
+    id = get(p, "view_id", nothing)
+    id isa String || throw(bad_request("view_id must be a string"))
+    v = get(vs.views, id, nothing)
+    v === nothing && throw(not_found("No view $(brief(id; quoted=false))."))
+    v
+end
+
+function close_view!(vs::Views, p::Dict{String,Any})
+    v = get_view(vs, p)
+    j = @atomic v.job
+    j === nothing || cancel!(j, "The view was closed.")
+    delete!(vs.views, v.id)
+    nothing
+end
+
+# ---- staleness ------------------------------------------------------------------------------
+
+"""
+Checks one view again. Returns a new reason to send in view_stale, or nothing. Requests check with
+notify=false: they send no event, so the reason stays new for the check at the idle event, which sends it. (A
+request that found the table freed used it before, and no view_stale came.)
+"""
+function check_view!(v::View, resolve_path, generation::Int; notify::Bool=true)
+    v.checked_gen = generation
+    reason = nothing
+    if v.derived
+        cur = try
+            resolve_path(v.path)
+        catch
+            NO_VALUE
+        end
+        if cur === NO_VALUE
+            reason = "removed"
+            v.stale = reason
+        else
+            fp = try
+                src_shape_key(v.source, cur)
+            catch
+                nothing
+            end
+            fp != v.fp && (v.stale = reason = "shape_changed")
+        end
+    else
+        obj = view_obj(v)
+        if obj === nothing
+            v.stale = reason = "removed"
+        else
+            fp = try
+                src_fingerprint(v.source, obj)
+            catch
+                nothing
+            end
+            if fp != v.fp
+                v.stale = reason = "shape_changed"
+            else
+                cur = try
+                    resolve_path(v.path)
+                catch
+                    NO_VALUE
+                end
+                cur !== obj && (reason = "data_changed")
+            end
+        end
+    end
+    if reason !== nothing && reason != v.notified
+        notify && (v.notified = reason)
+        return reason
+    end
+    nothing
+end
+
+function check_all!(vs::Views, resolve_path, generation::Int)
+    out = Tuple{String,String}[]
+    for v in collect(values(vs.views))
+        r = try
+            check_view!(v, resolve_path, generation)
+        catch err
+            log_exception("staleness check of $(v.id) failed", err)
+            nothing
+        end
+        r === nothing || push!(out, (v.id, r))
+    end
+    out
+end
+
+function changed(v::View, @nospecialize(obj))
+    fp = try
+        v.derived ? src_shape_key(v.source, obj) : src_fingerprint(v.source, obj)
+    catch
+        return true
+    end
+    fp != v.fp
+end
+
+function live(v::View)
+    if v.stale !== nothing
+        throw(stale_error(v.stale == "removed" ? "The variable was removed." : "The table changed shape; reopen it."))
+    end
+    obj = view_obj(v)
+    if obj === nothing
+        v.stale = "removed"
+        throw(stale_error("The variable was removed."))
+    end
+    obj
+end
+
+# ---- requests ---------------------------------------------------------------------------------
+
+# Integers in headers stay below 2^53 (protocol/README.md): a row_start of 2^53 was sent back in the page
+# header, which then broke the schema (found by a fuzz test).
+_int(x, what::String; lo::Int=0, hi::Int=MAX_SAFE_INT) = (x isa Int && lo <= x <= hi) ? x : throw(bad_request(what))
+
+"""
+(rows, version, nvisible) for a request, or DEFERRED when it waits for a sort job after its first screen
+(`within(first)` tells if the first screen covers it. `answer` makes the reply later).
+"""
+function view_rows(v::View, within, ctx, answer)
+    j = @atomic v.job
+    st = @atomic v.state
+    if j !== nothing && j.first !== nothing && !j.done[]
+        first = j.first::Vector{Int32}
+        (within(first) || length(first) >= state_nvisible(st)) && return first, j.first_version, state_nvisible(st)
+        if ctx !== nothing
+            queued = lock(j.plock) do
+                j.done[] && return false
+                push!(j.waiting, (ctx, answer))
+                true
+            end
+            queued && return DEFERRED
+            st = @atomic v.state  # the job completed in the meantime
+        end
+    end
+    state_rows(st), st.version, state_nvisible(st)
+end
+
+function get_page(v::View, p::Dict{String,Any}, ctx=nothing)
+    start = _int(get(p, "row_start", nothing), "row_start must be a non-negative integer")
+    count = _int(get(p, "row_count", nothing), "row_count must be an integer from 0 to $(CONFIG.page_max_rows)"; hi=CONFIG.page_max_rows)
+    cols = get(p, "columns", nothing)
+    ncols = length(src_columns(v.source))
+    (cols isa AbstractVector && all(c -> c isa Int && 0 <= c < ncols, cols)) || throw(bad_request("columns must be valid column indices"))
+    dk = get(p, "dicts_known", nothing)
+    dk === nothing && (dk = Dict{String,Any}())
+    dk isa Dict{String,Any} || throw(bad_request("dicts_known must be an object"))
+    r = view_rows(v, first -> start + count <= length(first), ctx, () -> get_page(v, p, nothing))
+    r === DEFERRED && return DEFERRED
+    rows, version, nvisible = r
+    obj = live(v)
+    avail = rows === nothing ? nvisible : min(nvisible, length(rows))
+    n = max(0, min(count, avail - start))
+    ids = rows === nothing || n == 0 ? nothing : rows[start+1:start+n]
+    w = n > 0 ? _write_page(v, obj, cols, start, n, dk, ids) : PageWriter(0)
+    n == 0 && for c in cols
+        empty_column!(w, c)
+    end
+    header = Dict{String,Any}("view_id" => v.id, "view_version" => version, "row_start" => start,
+        "row_count" => n, "nrows_visible" => nvisible, "columns" => w.columns)
+    if rows !== nothing
+        ref, buf = alloc!(w, 4 * n)
+        n > 0 && GC.@preserve buf ids unsafe_copyto!(Ptr{Int32}(pointer(buf)), pointer(Int32[r - 1 for r in ids]), n)
+        header["row_ids"] = Dict{String,Any}("encoding" => "i32", "values" => ref)
+    end
+    header, w.parts
+end
+
+"""
+Writes the page. A user thread can change the table during the read: then the reply is STALE, not INTERNAL.
+After a failure with an unchanged fingerprint, the function tries one more time (the table can have changed and
+changed back, for example shorter and then longer again). A BoundsError that stays means that the data is
+shorter than the view knows, which is also STALE.
+"""
+function _write_page(v::View, @nospecialize(obj), cols, start::Int, n::Int, dk::Dict{String,Any}, ids=nothing)
+    for attempt in 1:2
+        w = PageWriter(n)
+        try
+            for c in cols
+                ids === nothing ? src_write!(v.source, obj, w, c, start, dk) : src_write_rows!(v.source, obj, w, c, ids, dk)
+            end
+            return w
+        catch err
+            err isa ProtoError && rethrow()
+            if changed(v, obj) || (attempt == 2 && err isa BoundsError)
+                v.stale = "shape_changed"
+                throw(stale_error("The table changed while it was being read; reopen it."))
+            end
+            attempt == 2 && rethrow()
+            log_info("a page of $(v.id) failed ($(typeof(err))) with an unchanged table; retrying once")
+        end
+    end
+    error("unreachable")
+end
+
+function get_cell(v::View, p::Dict{String,Any}, ctx=nothing)
+    row = _int(get(p, "row", nothing), "row must be a non-negative integer")
+    col = _int(get(p, "col", nothing), "col out of range"; hi=length(src_columns(v.source)) - 1)
+    mb = _int(get(p, "max_bytes", nothing), "max_bytes must be a positive integer"; lo=1)
+    r = view_rows(v, first -> row < length(first), ctx, () -> (get_cell(v, p, nothing), nothing))
+    r === DEFERRED && return DEFERRED
+    rows, _, nvisible = r
+    row < nvisible || throw(bad_request("row out of range"))
+    obj = live(v)
+    text = src_cell(v.source, obj, rows === nothing ? row : Int(rows[row+1]) - 1, col)
+    text === nothing && (text = "missing")
+    limit = min(mb, CONFIG.get_cell_max_bytes)
+    ncodeunits(text) <= limit && return Dict{String,Any}("text" => text, "truncated" => false)
+    k = cut_utf8(codeunits(text), limit)
+    Dict{String,Any}("text" => String(codeunits(text)[1:k]), "truncated" => true)
+end
+
+# ---------------------------------------------------------------------------------------------------
+# set_sort, set_filter and column_profile as jobs
+# ---------------------------------------------------------------------------------------------------
+
+"""Validates the sort keys: [(col0, desc, nulls_last)]."""
+function parse_keys(columns::Vector{Any}, keys)
+    keys isa AbstractVector || throw(bad_request("keys must be an array"))
+    out = Tuple{Int,Bool,Bool}[]
+    seen = Set{Int}()
+    for k in keys
+        k isa Dict || throw(bad_request("each sort key must be an object"))
+        c = get(k, "col", nothing)
+        (c isa Int && 0 <= c < length(columns)) || throw(bad_request("no column $(brief(c))"))
+        d, nl = get(k, "desc", nothing), get(k, "nulls_last", nothing)
+        (d isa Bool && nl isa Bool) || throw(bad_request("desc and nulls_last must be booleans"))
+        c in seen && throw(bad_request("column $(brief(c)) is a sort key twice"))
+        push!(seen, c)
+        get(columns[c+1], "sortable", false) === true || throw(unsortable_error(columns[c+1]))
+        push!(out, (c, d, nl))
+    end
+    out
+end
+
+"""Validates a filter set against the columns (as the reference engine does)."""
+function check_filters(columns::Vector{Any}, filters, search)
+    filters isa AbstractVector || throw(bad_request("filters must be an array"))
+    (search === nothing || (search isa Dict && get(search, "text", nothing) isa String)) || throw(bad_request("search.text must be a string"))
+    for f in filters
+        f isa Dict || throw(bad_request("each filter must be an object"))
+        c = get(f, "col", nothing)
+        (c isa Int && 0 <= c < length(columns)) || throw(bad_request("no column $(brief(c))"))
+        info = columns[c+1]
+        lt = get(info, "logical_type", "object")
+        get(info, "filterable", false) === true || throw(ProtoError("UNSUPPORTED", "This column can't be filtered: $(get(info, "name", "?")) holds mixed values."))
+        op = get(f, "op", nothing)
+        wrong = bad_request("a $(brief(op; quoted=false)) filter does not apply to $(get(info, "name", "?")) ($lt)")
+        if op == "range"
+            lt in RANGE_TYPES || throw(wrong)
+            for b in ("min", "max")
+                x = get(f, b, nothing)
+                x === nothing || parse_number(x) !== nothing || throw(bad_request("range bounds must be numbers or decimal strings"))
+            end
+        elseif op == "in"
+            get(f, "values", nothing) isa AbstractVector || throw(bad_request("values must be an array"))
+            (lt in RANGE_TYPES || lt in ("string", "categorical", "bool")) || throw(wrong)
+        elseif op in ("contains", "starts_with", "equals", "regex")
+            lt in ("string", "categorical") || throw(wrong)
+            get(f, "text", nothing) isa String || throw(bad_request("text must be a string"))
+            op == "regex" && text_matcher("regex", f["text"], get(f, "case_sensitive", false) === true)
+        elseif op in ("is_missing", "not_missing")
+        elseif op in ("is_true", "is_false")
+            lt == "bool" || throw(wrong)
+        else
+            throw(bad_request("unknown filter op $(brief(op))"))
+        end
+    end
+    nothing
+end
+
+"""
+The engine snapshot of column c (on the worker). A user thread can resize the table in the meantime: the copy
+reads it with bounds checks, and a failure with a changed table is STALE, as for pages (_write_page).
+"""
+function take_snapshot(v::View, @nospecialize(obj), c::Int)
+    try
+        s = src_snapshot(v.source, obj, c)
+        # The engine indexes snapshots by the row numbers of the view without bounds checks: a table whose
+        # length changed after the view opened must never get to the engine.
+        if snap_n(s) != src_nrows(v.source) || changed(v, obj)
+            v.stale = "shape_changed"
+            throw(stale_error("The table changed while it was being read; reopen it."))
+        end
+        return s
+    catch err
+        err isa ProtoError && rethrow()
+        if changed(v, obj) || err isa BoundsError
+            v.stale = "shape_changed"
+            throw(stale_error("The table changed while it was being read; reopen it."))
+        end
+        rethrow()
+    end
+end
+
+request_key(kind::String, a, b=nothing) = kind * "|" * json_string(Any[a, b])
+
+function confirmed!(v::View, key::String)
+    r = v.refused
+    if r !== nothing && r[1] == key && time() - r[2] < CONFIRM_S
+        v.refused = nothing
+        return true
+    end
+    false
+end
+
+"""Commits or reverts the job, replies to the request, and releases the requests that wait for the job."""
+function finish_view_job!(v::View, j::Job, ctx, result, err, est::Int, verb::String)
+    j.cancelled[] && err === nothing && (err = Cancelled(j.reason))
+    st = @atomic v.state
+    if err === nothing
+        @atomic v.state = result::ViewState
+    elseif j.first !== nothing
+        @atomic v.state = bumped(st, j.first_version + 1)  # revert, with a new version
+    end
+    if err isa OutOfMemoryError
+        Base.invokelatest(COLLECT_AFTER_JOB[], true)  # on the worker, never on this job thread (Jobs.jl)
+        err = out_of_memory_error(max(est, 1), verb)
+        log_warn("$(j.kind) on $(v.id): OutOfMemoryError, answered TOO_LARGE")
+    end
+    waiting = lock(j.plock) do
+        j.first = nothing
+        w = copy(j.waiting)
+        empty!(j.waiting)
+        j.done[] = true
+        w
+    end
+    (@atomic v.job) === j && (@atomic v.job = nothing)
+    for (wctx, f) in waiting
+        wctx.later(f)
+    end
+    if err === nothing
+        st2 = @atomic v.state
+        ctx.reply(; result=Dict{String,Any}("view_version" => st2.version, "nrows_visible" => state_nvisible(st2), "nrows_total" => st2.nrows))
+    elseif err isa Cancelled
+        ctx.reply(; error=cancelled_error())
+    elseif err isa ProtoError
+        ctx.reply(; error=err)
+    else
+        log_exception("$(j.kind) on $(v.id) failed", err)
+        ctx.reply(; error=ProtoError("INTERNAL", "The agent failed: $(nameof(typeof(err))).", nothing))
+    end
+    nothing
+end
+
+function start_sort!(v::View, @nospecialize(obj), keys::Vector{Tuple{Int,Bool,Bool}}, raw_keys, ctx, busy)
+    st = @atomic v.state
+    n = st.nrows
+    key = request_key("sort", raw_keys)
+    confirmed = confirmed!(v, key)
+    cols = src_columns(v.source)
+    strs = any(k -> get(cols[k[1]+1], "logical_type", "") == "string", keys)
+    est = isempty(keys) ? 0 : (strs ? 15 : 16) * n + 4 * n
+    isempty(keys) || check_memory(est, "Sorting")
+    kind = strs ? :sort_str : :sort_num
+    calibrate = !confirmed && !isempty(keys) && needs_calibration(kind, n)
+    if !confirmed && !isempty(keys) && !calibrate
+        ms = estimate_ms(kind, n)
+        if ms > CONFIG.too_slow_ms
+            v.refused = (key, time())
+            throw(too_slow_error(ms, "Sorting"))
+        end
+    end
+    snaps = Snap[take_snapshot(v, obj, k[1]) for k in keys]  # on the worker, while the session is idle
+    old = @atomic v.job
+    old === nothing || cancel!(old, "Replaced by a newer request.")
+    j = Job(:sort; busy, send_progress=ctx.progress)
+    @atomic v.job = j
+    body = j -> begin
+        t0 = time()
+        if isempty(keys)
+            idx = st.mask === nothing ? nothing : visible_rows(j, st.mask, st.count, nothing)
+            return ViewState(st.version + 1, n, Any[], nothing, st.filters, st.search, st.mask, st.count, idx)
+        end
+        specs = KeySpec[KeySpec(snaps[q], keys[q][2], keys[q][3]) for q in eachindex(keys)]
+        if calibrate
+            local t1 = time()
+            local pj = j.paused_s
+            order_rows(j, specs, Int32[1:CALIBRATE_ROWS;], n)
+            calibrated!(kind, CALIBRATE_ROWS, time() - t1 - (j.paused_s - pj))
+            local ms = estimate_ms(kind, n)
+            if ms > CONFIG.too_slow_ms
+                v.refused = (key, time())
+                throw(too_slow_error(ms, "Sorting"))
+            end
+            t0 = time()
+        end
+        if n > 4 * FIRST_SCREEN
+            fs = top_k(j, specs, st.mask, n)
+            if fs !== nothing
+                j.first_version = st.version + 1
+                lock(() -> (j.first = fs), j.plock)
+                ctx.progress(length(fs), st.mask === nothing ? n : st.count, "first_screen")
+            end
+        end
+        perm = order_rows(j, specs, nothing, n)
+        idx = st.mask === nothing ? nothing : visible_rows(j, st.mask, st.count, perm)
+        observe!(strs ? :sort_str : :sort_num, n, time() - t0 - j.paused_s)
+        ViewState(st.version + 1, n, Any[Dict{String,Any}("col" => c, "desc" => d, "nulls_last" => nl) for (c, d, nl) in keys],
+            perm, st.filters, st.search, st.mask, st.count, idx)
+    end
+    run_job!(j, body, (r, e) -> finish_view_job!(v, j, ctx, r, e, est, "Sorting"))
+    j
+end
+
+const SEARCH_TYPES = Set(["string", "categorical", "int8", "int16", "int32", "int64", "uint8", "uint16", "uint32", "uint64",
+    "float32", "float64", "date", "datetime"])
+
+function start_filter!(v::View, @nospecialize(obj), filters::Vector{Any}, search_param, ctx, busy, on_worker)
+    st = @atomic v.state
+    n = st.nrows
+    # (a new name, never given a new value: the closure of the job captures it)
+    search = search_param === nothing || isempty(get(search_param, "text", "")) ? nothing : search_param
+    cols = src_columns(v.source)
+    fcols = sort!(unique(Int[f["col"] for f in filters]))
+    # search columns: strings and categoricals always. Numbers and dates only for a number or a date query
+    scols = Int[]
+    if search !== nothing
+        q = search["text"]
+        num = parse_number_query(q) !== nothing
+        day = parse_date_query(q) !== nothing
+        for (c, info) in enumerate(cols)
+            get(info, "filterable", false) === true || continue
+            lt = get(info, "logical_type", "")
+            lt in SEARCH_TYPES || continue
+            (lt in ("string", "categorical") || (num && (lt in INT_TYPES || lt in ("float32", "float64"))) || (day && lt in ("date", "datetime"))) || continue
+            push!(scols, c - 1)
+        end
+    end
+    est = 3 * n + 4 * n + 8 * n * (length(fcols) + (isempty(scols) ? 0 : 1))
+    check_memory(est, "Filtering")
+    key = request_key("filter", filters, search)
+    confirmed = confirmed!(v, key)
+    if !confirmed
+        ms = estimate_ms(:filter, n) * max(1, length(fcols) + length(scols))
+        if ms > CONFIG.too_slow_ms
+            v.refused = (key, time())
+            throw(too_slow_error(ms, "Filtering"))
+        end
+    end
+    fsnaps = Dict{Int,Snap}(c => take_snapshot(v, obj, c) for c in fcols)
+    old = @atomic v.job
+    old === nothing || cancel!(old, "Replaced by a newer request.")
+    j = Job(:filter; busy, send_progress=ctx.progress)
+    @atomic v.job = j
+    phase = isempty(filters) && search !== nothing ? "search" : "filter"
+    body = j -> begin
+        t0 = time()
+        if isempty(filters) && search === nothing
+            return ViewState(st.version + 1, n, st.keys, st.perm, Any[], nothing, nothing, n, nothing)
+        end
+        preds = RowPred[filter_pred(fsnaps[f["col"]], f) for f in filters]
+        rows = (st.mask !== nothing && narrows(st.filters, st.search, filters, search)) ? rows_of_mask(st.mask, st.count) : nothing
+        mask, count = evaluate(j, preds, n, rows, phase)
+        if search !== nothing
+            # one column at a time: the worker takes its snapshot, the job uses it, and then removes it
+            cand = isempty(preds) && rows === nothing ? nothing : visible_rows(j, mask, count, nothing)
+            hit = falses(n)
+            cs = get(search, "case_sensitive", false) === true
+            for c in scols
+                check(j)
+                set_progress!(j, 0, n, "snapshot")
+                snap = on_worker(() -> take_snapshot(v, obj, c))
+                sp = search_pred(Snap[snap], search["text"], cs)
+                isempty(sp.preds) && continue
+                m2, _ = evaluate(j, RowPred[sp], n, cand, "search")
+                hit .|= m2
+            end
+            mask .&= hit
+            count = sum(mask)
+        end
+        idx = visible_rows(j, mask, count, st.perm)
+        observe!(:filter, rows === nothing ? n : length(rows), time() - t0 - j.paused_s)
+        ViewState(st.version + 1, n, st.keys, st.perm, filters, search, mask, count, idx)
+    end
+    run_job!(j, body, (r, e) -> finish_view_job!(v, j, ctx, r, e, est, "Filtering"))
+    j
+end
+
+function start_profile!(v::View, @nospecialize(obj), c::Int, kind::String, ctx, busy)
+    info = src_columns(v.source)[c+1]
+    lt = get(info, "logical_type", "object")
+    get(info, "filterable", false) === true || throw(ProtoError("UNSUPPORTED", "This column can't be profiled: $(get(info, "name", "?")) holds mixed values."))
+    if kind == "range"
+        lt in RANGE_TYPES || throw(bad_request("a range profile does not apply to $(get(info, "name", "?")) ($lt)"))
+    else
+        lt in ("string", "categorical", "bool") || throw(bad_request("a levels profile does not apply to $(get(info, "name", "?")) ($lt)"))
+    end
+    snap = take_snapshot(v, obj, c)
+    j = Job(:profile; busy, send_progress=ctx.progress)
+    run_job!(j, j -> profile(j, snap, kind), (r, e) -> begin
+        if e === nothing && !j.cancelled[]
+            v.profiles[(c, kind)] = r
+            ctx.reply(; result=r)
+        elseif e isa ProtoError
+            ctx.reply(; error=e)
+        elseif e === nothing || e isa Cancelled
+            ctx.reply(; error=cancelled_error())
+        else
+            log_exception("column_profile failed", e)
+            ctx.reply(; error=ProtoError("INTERNAL", "The agent failed: $(nameof(typeof(e))).", nothing))
+        end
+    end)
+    j
+end

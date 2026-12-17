@@ -1,0 +1,10 @@
+node_modules/
+out/
+dist/
+*.vsix
+.venv/
+.venvs/
+__pycache__/
+*.pyc
+.cache/
+bench/results/

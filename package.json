@@ -1,0 +1,221 @@
+{
+  "name": "env-viewer",
+  "displayName": "Env vieweR",
+  "description": "Live variables from Julia and Python sessions, and a fast grid for tables of up to 30M rows.",
+  "version": "0.1.0",
+  "preview": true,
+  "publisher": "varpane-dev",
+  "icon": "media/icon.png",
+  "private": true,
+  "type": "module",
+  "license": "UNLICENSED",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/au-bo19/Env-vieweR.git"
+  },
+  "bugs": {
+    "url": "https://github.com/au-bo19/Env-vieweR/issues"
+  },
+  "engines": {
+    "vscode": "^1.95.0",
+    "node": ">=22.18"
+  },
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "In Restricted Mode, Env vieweR does not use a workspace's julia.executablePath: it runs the Julia from your user settings or PATH."
+    }
+  },
+  "extensionKind": [
+    "workspace"
+  ],
+  "main": "./dist/extension.js",
+  "activationEvents": [
+    "onStartupFinished",
+    "onLanguage:python",
+    "onLanguage:julia",
+    "onNotebook:jupyter-notebook",
+    "onNotebook:interactive",
+    "onCommand:python.execInREPL"
+  ],
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "envViewer",
+          "title": "Env vieweR",
+          "icon": "media/varpane.svg"
+        }
+      ]
+    },
+    "views": {
+      "envViewer": [
+        {
+          "type": "webview",
+          "id": "envViewer.variables",
+          "name": "Variables"
+        }
+      ]
+    },
+    "menus": {
+      "view/title": [
+        {
+          "command": "envViewer.refreshVariables",
+          "when": "view == envViewer.variables",
+          "group": "navigation@1"
+        },
+        {
+          "command": "envViewer.openTable",
+          "when": "view == envViewer.variables",
+          "group": "navigation@2"
+        },
+        {
+          "command": "envViewer.attach",
+          "when": "view == envViewer.variables",
+          "group": "navigation@3"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "envViewer.refreshVariables",
+        "title": "Refresh Variables",
+        "category": "Env vieweR",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "envViewer.showAgentLogs",
+        "title": "Show Agent Logs",
+        "category": "Env vieweR"
+      },
+      {
+        "command": "envViewer.attach",
+        "title": "Attach to Session…",
+        "category": "Env vieweR",
+        "icon": "$(plug)"
+      },
+      {
+        "command": "envViewer.enableJulia",
+        "title": "Enable for Julia",
+        "category": "Env vieweR"
+      },
+      {
+        "command": "envViewer.disableJulia",
+        "title": "Disable for Julia",
+        "category": "Env vieweR"
+      },
+      {
+        "command": "envViewer.precompileJulia",
+        "title": "Precompile Julia Agent",
+        "category": "Env vieweR"
+      },
+      {
+        "command": "envViewer.showSessions",
+        "title": "Show Sessions",
+        "category": "Env vieweR"
+      },
+      {
+        "command": "envViewer.startMockAgent",
+        "title": "Start Mock Agent",
+        "category": "Env vieweR"
+      },
+      {
+        "command": "envViewer.controlMockAgent",
+        "title": "Control Mock Agent",
+        "category": "Env vieweR"
+      },
+      {
+        "command": "envViewer.startWideMockAgent",
+        "title": "Start Mock Agent (1M × 5,000 table)",
+        "category": "Env vieweR"
+      },
+      {
+        "command": "envViewer.openTable",
+        "title": "Open Table…",
+        "category": "Env vieweR",
+        "icon": "$(table)"
+      },
+      {
+        "command": "envViewer.benchRoundTrip",
+        "title": "Benchmark Page Round Trip (mock agent)",
+        "category": "Env vieweR"
+      }
+    ],
+    "configuration": {
+      "title": "Env vieweR",
+      "properties": {
+        "envViewer.nativeRepl.injectProcessEnv": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Also set the `VARPANE_*` variables and the Python startup shim in the extension host's own environment, so the Python extension's Native REPL (which inherits it) loads the Env vieweR agent automatically. This also reaches other Python processes the extension host starts, where the shim stays inactive. When off, use Attach in the Native REPL. Takes effect after a window reload."
+        },
+        "envViewer.busyTimeoutMs": {
+          "type": "number",
+          "default": 250,
+          "minimum": 50,
+          "description": "A session that sends nothing for this long after a request is shown as busy. It is never treated as disconnected for being slow."
+        },
+        "envViewer.disconnectedGraceSeconds": {
+          "type": "number",
+          "default": 30,
+          "minimum": 0,
+          "description": "How long a disconnected session stays listed (greyed out) before it is removed."
+        },
+        "envViewer.memoryReserveMB": {
+          "type": "number",
+          "default": 0,
+          "minimum": 0,
+          "markdownDescription": "Memory that sorting and filtering always leave free, in MB. An operation that would need more than the available memory minus this reserve is refused before it starts. `0` means automatic: the larger of 1 GB and 10% of the RAM (or of the container's limit). Values below 256 are raised to 256. Applies to sessions started after the change."
+        },
+        "envViewer.slowOperationSeconds": {
+          "type": "number",
+          "default": 30,
+          "minimum": 1,
+          "maximum": 86400,
+          "markdownDescription": "A sort or filter estimated to take longer than this many seconds asks first (\"Sort anyway?\"). Applies to sessions started after the change."
+        },
+        "envViewer.jupyter.autoAttach": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Show the variables of Jupyter kernels (notebooks and the Interactive Window) automatically: after a cell runs, Env vieweR starts its agent in the kernel through the Jupyter extension, which asks once whether Env vieweR may access kernels. When off, use **Env vieweR: Attach to Session…**. Local kernels only: the kernel must inherit the VS Code environment (`envViewer.nativeRepl.injectProcessEnv`)."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "build": "node esbuild.mjs",
+    "watch": "node esbuild.mjs --watch",
+    "typecheck": "tsc -p . && tsc -p tsconfig.webview.json",
+    "schema": "node scripts/gen-schema.mjs",
+    "schema:check": "node scripts/gen-schema.mjs --check",
+    "conformance:gen": "node protocol/conformance/framing/gen-cases.ts",
+    "test": "node scripts/test-all.mjs",
+    "test:ts": "node --test --test-timeout=60000 \"test/**/*.test.ts\"",
+    "test:py": "node scripts/test-python.mjs",
+    "test:jl": "node scripts/test-julia.mjs",
+    "jl:env": "node scripts/jl-env.mjs",
+    "bench:rtt": "node esbuild.mjs && node bench/rtt/rtt.ts",
+    "integration": "node esbuild.mjs && node test/integration/run.mjs",
+    "bench:grid": "node esbuild.mjs && node test/integration/run.mjs --suite grid",
+    "bench:py": "node esbuild.mjs && node test/integration/run.mjs --suite py",
+    "bench:agent": "node scripts/bench-python.mjs",
+    "bench:jl": "node esbuild.mjs && node test/integration/run.mjs --suite jl",
+    "bench:jl:agent": "node scripts/bench-julia.mjs",
+    "bench:sort": "node esbuild.mjs && node test/integration/run.mjs --suite sort",
+    "py:venvs": "node scripts/py-venvs.mjs",
+    "conformance:py:real": "node --test --test-timeout=1800000 test/conformance-real.ts",
+    "conformance:jl:real": "node --test --test-timeout=3600000 test/conformance-real-jl.ts",
+    "fuzz": "node scripts/fuzz.mjs",
+    "package": "node scripts/package.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "@types/vscode": "~1.95.0",
+    "@vscode/vsce": "4.1.1",
+    "ajv": "^8.20.0",
+    "esbuild": "^0.28.2",
+    "ovsx": "1.5.0",
+    "ts-json-schema-generator": "^2.10.0",
+    "typescript": "^7.0.2"
+  }
+}

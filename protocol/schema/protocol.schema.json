@@ -1,0 +1,2191 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "definitions": {
+    "Count": {
+      "type": "integer",
+      "description": "A non-negative integer below 2^53.",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "ReqId": {
+      "type": "integer",
+      "description": "A request ID: a positive integer below 2^31, unique for each connection.",
+      "minimum": 1,
+      "maximum": 2147483647
+    },
+    "Header": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/Hello"
+        },
+        {
+          "$ref": "#/definitions/Welcome"
+        },
+        {
+          "$ref": "#/definitions/Reject"
+        },
+        {
+          "$ref": "#/definitions/Request"
+        },
+        {
+          "$ref": "#/definitions/Response"
+        },
+        {
+          "$ref": "#/definitions/EventMsg"
+        }
+      ],
+      "description": "Any frame header."
+    },
+    "Hello": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "hello"
+        },
+        "protocol": {
+          "$ref": "#/definitions/Count",
+          "description": "The protocol version that the agent uses."
+        },
+        "token": {
+          "type": "string",
+          "description": "The value of VARPANE_TOKEN."
+        },
+        "language": {
+          "type": "string",
+          "description": "\"python\", \"julia\". Any string is permitted, so that a new language needs no change to the extension."
+        },
+        "language_version": {
+          "type": "string",
+          "description": "For example \"3.14.0\" or \"1.13.3\"."
+        },
+        "agent_version": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/definitions/SessionKind"
+        },
+        "frontend": {
+          "type": "string",
+          "description": "Free text for logs and labels: \"pyrepl\", \"basic\", \"python_server\", \"vscode-julia\", \"ipykernel\", \"ijulia\"."
+        },
+        "label": {
+          "type": "string",
+          "description": "The label that the agent suggests. The extension can replace it."
+        },
+        "pid": {
+          "$ref": "#/definitions/Count"
+        },
+        "ppid": {
+          "$ref": "#/definitions/Count",
+          "description": "The parent process ID. It links a session to its terminal."
+        },
+        "link_id": {
+          "type": "string",
+          "description": "A copy of VARPANE_LINK_ID, which the Jupyter bridge sets in its injection snippet."
+        },
+        "cwd": {
+          "type": "string"
+        },
+        "capabilities": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Optional features, for example \"sort.multi\", \"filter.regex\"."
+        }
+      },
+      "required": [
+        "type",
+        "protocol",
+        "token",
+        "language",
+        "language_version",
+        "agent_version",
+        "kind",
+        "label",
+        "pid",
+        "cwd",
+        "capabilities"
+      ],
+      "additionalProperties": false,
+      "description": "The first frame from the agent."
+    },
+    "SessionKind": {
+      "type": "string",
+      "enum": [
+        "repl",
+        "native_repl",
+        "kernel"
+      ],
+      "description": "How the session that holds the agent runs."
+    },
+    "Welcome": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "welcome"
+        },
+        "protocol": {
+          "$ref": "#/definitions/Count",
+          "description": "The protocol version of this connection."
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "extension_version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "protocol",
+        "session_id",
+        "extension_version"
+      ],
+      "additionalProperties": false,
+      "description": "The reply of the extension to a valid hello."
+    },
+    "Reject": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "reject"
+        },
+        "code": {
+          "type": "string",
+          "const": "UNSUPPORTED"
+        },
+        "message": {
+          "type": "string"
+        },
+        "supported": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Count"
+          },
+          "minItems": 2,
+          "maxItems": 2,
+          "description": "Supported protocol versions, inclusive: [min, max]."
+        }
+      },
+      "required": [
+        "type",
+        "code",
+        "message",
+        "supported"
+      ],
+      "additionalProperties": false,
+      "description": "The extension sends this frame instead of welcome when the token is correct but the protocol version is not supported. Then the socket closes."
+    },
+    "Request": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "request"
+            },
+            "id": {
+              "$ref": "#/definitions/ReqId"
+            },
+            "method": {
+              "type": "string",
+              "const": "list_variables"
+            },
+            "params": {
+              "$ref": "#/definitions/ListVariablesParams"
+            }
+          },
+          "required": [
+            "type",
+            "id",
+            "method",
+            "params"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "request"
+            },
+            "id": {
+              "$ref": "#/definitions/ReqId"
+            },
+            "method": {
+              "type": "string",
+              "const": "get_children"
+            },
+            "params": {
+              "$ref": "#/definitions/GetChildrenParams"
+            }
+          },
+          "required": [
+            "type",
+            "id",
+            "method",
+            "params"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "request"
+            },
+            "id": {
+              "$ref": "#/definitions/ReqId"
+            },
+            "method": {
+              "type": "string",
+              "const": "get_value_preview"
+            },
+            "params": {
+              "$ref": "#/definitions/GetValuePreviewParams"
+            }
+          },
+          "required": [
+            "type",
+            "id",
+            "method",
+            "params"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "request"
+            },
+            "id": {
+              "$ref": "#/definitions/ReqId"
+            },
+            "method": {
+              "type": "string",
+              "const": "open_view"
+            },
+            "params": {
+              "$ref": "#/definitions/OpenViewParams"
+            }
+          },
+          "required": [
+            "type",
+            "id",
+            "method",
+            "params"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "request"
+            },
+            "id": {
+              "$ref": "#/definitions/ReqId"
+            },
+            "method": {
+              "type": "string",
+              "const": "get_page"
+            },
+            "params": {
+              "$ref": "#/definitions/GetPageParams"
+            }
+          },
+          "required": [
+            "type",
+            "id",
+            "method",
+            "params"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "request"
+            },
+            "id": {
+              "$ref": "#/definitions/ReqId"
+            },
+            "method": {
+              "type": "string",
+              "const": "set_sort"
+            },
+            "params": {
+              "$ref": "#/definitions/SetSortParams"
+            }
+          },
+          "required": [
+            "type",
+            "id",
+            "method",
+            "params"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "request"
+            },
+            "id": {
+              "$ref": "#/definitions/ReqId"
+            },
+            "method": {
+              "type": "string",
+              "const": "set_filter"
+            },
+            "params": {
+              "$ref": "#/definitions/SetFilterParams"
+            }
+          },
+          "required": [
+            "type",
+            "id",
+            "method",
+            "params"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "request"
+            },
+            "id": {
+              "$ref": "#/definitions/ReqId"
+            },
+            "method": {
+              "type": "string",
+              "const": "column_profile"
+            },
+            "params": {
+              "$ref": "#/definitions/ColumnProfileParams"
+            }
+          },
+          "required": [
+            "type",
+            "id",
+            "method",
+            "params"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "request"
+            },
+            "id": {
+              "$ref": "#/definitions/ReqId"
+            },
+            "method": {
+              "type": "string",
+              "const": "get_cell"
+            },
+            "params": {
+              "$ref": "#/definitions/GetCellParams"
+            }
+          },
+          "required": [
+            "type",
+            "id",
+            "method",
+            "params"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "request"
+            },
+            "id": {
+              "$ref": "#/definitions/ReqId"
+            },
+            "method": {
+              "type": "string",
+              "const": "estimate_size"
+            },
+            "params": {
+              "$ref": "#/definitions/EstimateSizeParams"
+            }
+          },
+          "required": [
+            "type",
+            "id",
+            "method",
+            "params"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "request"
+            },
+            "id": {
+              "$ref": "#/definitions/ReqId"
+            },
+            "method": {
+              "type": "string",
+              "const": "close_view"
+            },
+            "params": {
+              "$ref": "#/definitions/CloseViewParams"
+            }
+          },
+          "required": [
+            "type",
+            "id",
+            "method",
+            "params"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "request"
+            },
+            "id": {
+              "$ref": "#/definitions/ReqId"
+            },
+            "method": {
+              "type": "string",
+              "const": "cancel"
+            },
+            "params": {
+              "$ref": "#/definitions/CancelParams"
+            }
+          },
+          "required": [
+            "type",
+            "id",
+            "method",
+            "params"
+          ],
+          "additionalProperties": false
+        }
+      ],
+      "description": "From the extension to the agent. `id` is a positive integer below 2^31, unique for each connection."
+    },
+    "ListVariablesParams": {
+      "type": "object",
+      "properties": {
+        "since_generation": {
+          "$ref": "#/definitions/Count",
+          "description": "The generation of the snapshot that the extension holds. The agent then sends only the changes."
+        }
+      },
+      "additionalProperties": false
+    },
+    "GetChildrenParams": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "$ref": "#/definitions/Path"
+        },
+        "offset": {
+          "$ref": "#/definitions/Count"
+        },
+        "limit": {
+          "$ref": "#/definitions/Count",
+          "description": "100 at most."
+        }
+      },
+      "required": [
+        "path",
+        "offset",
+        "limit"
+      ],
+      "additionalProperties": false
+    },
+    "Path": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/PathElem"
+      }
+    },
+    "PathElem": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/NameElem"
+        },
+        {
+          "$ref": "#/definitions/AttrElem"
+        },
+        {
+          "$ref": "#/definitions/IndexElem"
+        },
+        {
+          "$ref": "#/definitions/KeyElem"
+        },
+        {
+          "$ref": "#/definitions/EntryElem"
+        }
+      ],
+      "description": "One step of a path. Agents make paths. The extension only sends them back. A path is not code."
+    },
+    "NameElem": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false,
+      "description": "A top-level variable."
+    },
+    "AttrElem": {
+      "type": "object",
+      "properties": {
+        "attr": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "attr"
+      ],
+      "additionalProperties": false,
+      "description": "A Python attribute or a Julia field."
+    },
+    "IndexElem": {
+      "type": "object",
+      "properties": {
+        "index": {
+          "$ref": "#/definitions/Count"
+        }
+      },
+      "required": [
+        "index"
+      ],
+      "additionalProperties": false,
+      "description": "A position in a sequence, 0-based."
+    },
+    "KeyElem": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "key"
+      ],
+      "additionalProperties": false,
+      "description": "A dict key that is a JSON scalar."
+    },
+    "EntryElem": {
+      "type": "object",
+      "properties": {
+        "entry": {
+          "$ref": "#/definitions/Count"
+        }
+      },
+      "required": [
+        "entry"
+      ],
+      "additionalProperties": false,
+      "description": "The n-th entry (from 0) in iteration order, for keys that are not JSON scalars."
+    },
+    "GetValuePreviewParams": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "$ref": "#/definitions/Path"
+        },
+        "max_chars": {
+          "$ref": "#/definitions/Count"
+        }
+      },
+      "required": [
+        "path",
+        "max_chars"
+      ],
+      "additionalProperties": false
+    },
+    "OpenViewParams": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "$ref": "#/definitions/Path"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "additionalProperties": false
+    },
+    "GetPageParams": {
+      "type": "object",
+      "properties": {
+        "view_id": {
+          "type": "string"
+        },
+        "row_start": {
+          "$ref": "#/definitions/Count"
+        },
+        "row_count": {
+          "$ref": "#/definitions/Count"
+        },
+        "columns": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Count"
+          },
+          "description": "The column indices, in the order that the client wants."
+        },
+        "dicts_known": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/definitions/Count"
+          },
+          "description": "The dictionary versions that the client already has, with the column index (as a string) as the key."
+        }
+      },
+      "required": [
+        "view_id",
+        "row_start",
+        "row_count",
+        "columns"
+      ],
+      "additionalProperties": false
+    },
+    "SetSortParams": {
+      "type": "object",
+      "properties": {
+        "view_id": {
+          "type": "string"
+        },
+        "keys": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/SortKey"
+          },
+          "description": "Empty: go back to the original order."
+        }
+      },
+      "required": [
+        "view_id",
+        "keys"
+      ],
+      "additionalProperties": false
+    },
+    "SortKey": {
+      "type": "object",
+      "properties": {
+        "col": {
+          "$ref": "#/definitions/Count"
+        },
+        "desc": {
+          "type": "boolean"
+        },
+        "nulls_last": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "col",
+        "desc",
+        "nulls_last"
+      ],
+      "additionalProperties": false
+    },
+    "SetFilterParams": {
+      "type": "object",
+      "properties": {
+        "view_id": {
+          "type": "string"
+        },
+        "filters": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Filter"
+          }
+        },
+        "search": {
+          "type": "object",
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "case_sensitive": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "text"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "view_id",
+        "filters"
+      ],
+      "additionalProperties": false
+    },
+    "Filter": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/RangeFilter"
+        },
+        {
+          "$ref": "#/definitions/InFilter"
+        },
+        {
+          "$ref": "#/definitions/TextFilter"
+        },
+        {
+          "$ref": "#/definitions/MissingFilter"
+        },
+        {
+          "$ref": "#/definitions/BoolFilter"
+        }
+      ]
+    },
+    "RangeFilter": {
+      "type": "object",
+      "properties": {
+        "col": {
+          "$ref": "#/definitions/Count"
+        },
+        "op": {
+          "type": "string",
+          "const": "range"
+        },
+        "min": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "max": {
+          "type": [
+            "number",
+            "string"
+          ]
+        },
+        "include_missing": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "col",
+        "op"
+      ],
+      "additionalProperties": false,
+      "description": "Numbers, dates and datetimes (in the unit of the column). The bounds are inclusive."
+    },
+    "InFilter": {
+      "type": "object",
+      "properties": {
+        "col": {
+          "$ref": "#/definitions/Count"
+        },
+        "op": {
+          "type": "string",
+          "const": "in"
+        },
+        "values": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Scalar"
+          }
+        }
+      },
+      "required": [
+        "col",
+        "op",
+        "values"
+      ],
+      "additionalProperties": false,
+      "description": "One value of a set: for categoricals and for strings with few distinct values."
+    },
+    "Scalar": {
+      "type": [
+        "string",
+        "number",
+        "boolean",
+        "null"
+      ],
+      "description": "A scalar that is safe in JSON, for filters and profiles. 64-bit values above 2^53 are decimal strings."
+    },
+    "TextFilter": {
+      "type": "object",
+      "properties": {
+        "col": {
+          "$ref": "#/definitions/Count"
+        },
+        "op": {
+          "type": "string",
+          "enum": [
+            "contains",
+            "starts_with",
+            "equals",
+            "regex"
+          ]
+        },
+        "text": {
+          "type": "string"
+        },
+        "case_sensitive": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "col",
+        "op",
+        "text"
+      ],
+      "additionalProperties": false
+    },
+    "MissingFilter": {
+      "type": "object",
+      "properties": {
+        "col": {
+          "$ref": "#/definitions/Count"
+        },
+        "op": {
+          "type": "string",
+          "enum": [
+            "is_missing",
+            "not_missing"
+          ]
+        }
+      },
+      "required": [
+        "col",
+        "op"
+      ],
+      "additionalProperties": false
+    },
+    "BoolFilter": {
+      "type": "object",
+      "properties": {
+        "col": {
+          "$ref": "#/definitions/Count"
+        },
+        "op": {
+          "type": "string",
+          "enum": [
+            "is_true",
+            "is_false"
+          ]
+        }
+      },
+      "required": [
+        "col",
+        "op"
+      ],
+      "additionalProperties": false
+    },
+    "ColumnProfileParams": {
+      "type": "object",
+      "properties": {
+        "view_id": {
+          "type": "string"
+        },
+        "col": {
+          "$ref": "#/definitions/Count"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "range",
+            "levels"
+          ]
+        }
+      },
+      "required": [
+        "view_id",
+        "col",
+        "kind"
+      ],
+      "additionalProperties": false
+    },
+    "GetCellParams": {
+      "type": "object",
+      "properties": {
+        "view_id": {
+          "type": "string"
+        },
+        "row": {
+          "$ref": "#/definitions/Count",
+          "description": "The row in the current (visible) order of the view."
+        },
+        "col": {
+          "$ref": "#/definitions/Count"
+        },
+        "max_bytes": {
+          "$ref": "#/definitions/Count"
+        }
+      },
+      "required": [
+        "view_id",
+        "row",
+        "col",
+        "max_bytes"
+      ],
+      "additionalProperties": false
+    },
+    "EstimateSizeParams": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "$ref": "#/definitions/Path"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "additionalProperties": false
+    },
+    "CloseViewParams": {
+      "type": "object",
+      "properties": {
+        "view_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "view_id"
+      ],
+      "additionalProperties": false
+    },
+    "CancelParams": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/definitions/ReqId",
+          "description": "The ID of the request to cancel. That request then fails with CANCELLED."
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    },
+    "Response": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/ResponseOk"
+        },
+        {
+          "$ref": "#/definitions/ResponseErr"
+        }
+      ],
+      "description": "From the agent to the extension: exactly one of `result` and `error`."
+    },
+    "ResponseOk": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "response"
+        },
+        "id": {
+          "$ref": "#/definitions/ReqId"
+        },
+        "result": {
+          "$ref": "#/definitions/Result"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "result"
+      ],
+      "additionalProperties": false
+    },
+    "Result": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/ListVariablesResult"
+        },
+        {
+          "$ref": "#/definitions/GetChildrenResult"
+        },
+        {
+          "$ref": "#/definitions/TextResult"
+        },
+        {
+          "$ref": "#/definitions/OpenViewResult"
+        },
+        {
+          "$ref": "#/definitions/PageHeader"
+        },
+        {
+          "$ref": "#/definitions/ViewChangeResult"
+        },
+        {
+          "$ref": "#/definitions/RangeProfile"
+        },
+        {
+          "$ref": "#/definitions/LevelsProfile"
+        },
+        {
+          "$ref": "#/definitions/EstimateSizeResult"
+        },
+        {
+          "$ref": "#/definitions/Empty"
+        }
+      ],
+      "description": "Any request result."
+    },
+    "ListVariablesResult": {
+      "type": "object",
+      "properties": {
+        "generation": {
+          "$ref": "#/definitions/Count"
+        },
+        "busy": {
+          "type": "boolean"
+        },
+        "full": {
+          "type": "boolean",
+          "description": "True: `vars` is the full list and `removed` is empty. False: the differences from `since_generation`."
+        },
+        "vars": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/VarInfo"
+          }
+        },
+        "removed": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "generation",
+        "busy",
+        "full",
+        "vars",
+        "removed"
+      ],
+      "additionalProperties": false
+    },
+    "VarInfo": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Display name: \"df\", \"'a'\", \"[3]\", \".x\"."
+        },
+        "path": {
+          "$ref": "#/definitions/Path"
+        },
+        "type_name": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/definitions/VarKind"
+        },
+        "summary": {
+          "type": "string",
+          "description": "One line, 200 characters at most."
+        },
+        "shape": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Count"
+          }
+        },
+        "size_bytes": {
+          "$ref": "#/definitions/Count",
+          "description": "Only byte counts that are fast to get."
+        },
+        "size_is_lower_bound": {
+          "type": "boolean",
+          "description": "`size_bytes` is a minimum value. If absent, false."
+        },
+        "has_children": {
+          "type": "boolean"
+        },
+        "viewable": {
+          "type": "boolean",
+          "description": "The table viewer can open this value."
+        }
+      },
+      "required": [
+        "name",
+        "path",
+        "type_name",
+        "kind",
+        "summary",
+        "has_children",
+        "viewable"
+      ],
+      "additionalProperties": false
+    },
+    "VarKind": {
+      "type": "string",
+      "enum": [
+        "table",
+        "array",
+        "scalar",
+        "string",
+        "collection",
+        "function",
+        "module",
+        "lazy",
+        "other"
+      ]
+    },
+    "GetChildrenResult": {
+      "type": "object",
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/VarInfo"
+          }
+        },
+        "total": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Count"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Null when the total is unknown or slow to calculate."
+        }
+      },
+      "required": [
+        "items",
+        "total"
+      ],
+      "additionalProperties": false
+    },
+    "TextResult": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "text",
+        "truncated"
+      ],
+      "additionalProperties": false
+    },
+    "OpenViewResult": {
+      "type": "object",
+      "properties": {
+        "view_id": {
+          "type": "string"
+        },
+        "view_version": {
+          "$ref": "#/definitions/Count"
+        },
+        "nrows": {
+          "$ref": "#/definitions/Count"
+        },
+        "ncols": {
+          "$ref": "#/definitions/Count"
+        },
+        "columns": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ColumnInfo"
+          }
+        }
+      },
+      "required": [
+        "view_id",
+        "view_version",
+        "nrows",
+        "ncols",
+        "columns"
+      ],
+      "additionalProperties": false
+    },
+    "ColumnInfo": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "For display only. The protocol always identifies a column by its index (from 0)."
+        },
+        "logical_type": {
+          "$ref": "#/definitions/LogicalType"
+        },
+        "type_name": {
+          "type": "string",
+          "description": "The native type, for the tooltip of the header: \"Int64\", \"category\", \"String\"."
+        },
+        "unit": {
+          "$ref": "#/definitions/TimeUnit",
+          "description": "For datetime, duration and time."
+        },
+        "tz": {
+          "type": "string",
+          "description": "For datetime: an IANA zone name. Absent for datetimes without a zone."
+        },
+        "ordered": {
+          "type": "boolean",
+          "description": "For categorical."
+        },
+        "role": {
+          "type": "string",
+          "const": "index",
+          "description": "\"index\": a pandas index level, sent as a leading column."
+        },
+        "nullable": {
+          "type": "boolean"
+        },
+        "sortable": {
+          "type": "boolean"
+        },
+        "filterable": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name",
+        "logical_type",
+        "type_name",
+        "nullable",
+        "sortable",
+        "filterable"
+      ],
+      "additionalProperties": false
+    },
+    "LogicalType": {
+      "type": "string",
+      "enum": [
+        "int8",
+        "int16",
+        "int32",
+        "int64",
+        "uint8",
+        "uint16",
+        "uint32",
+        "uint64",
+        "float32",
+        "float64",
+        "bool",
+        "string",
+        "categorical",
+        "date",
+        "datetime",
+        "duration",
+        "time",
+        "decimal",
+        "object"
+      ]
+    },
+    "TimeUnit": {
+      "type": "string",
+      "enum": [
+        "s",
+        "ms",
+        "us",
+        "ns"
+      ]
+    },
+    "PageHeader": {
+      "type": "object",
+      "properties": {
+        "view_id": {
+          "type": "string"
+        },
+        "view_version": {
+          "$ref": "#/definitions/Count"
+        },
+        "row_start": {
+          "$ref": "#/definitions/Count"
+        },
+        "row_count": {
+          "$ref": "#/definitions/Count"
+        },
+        "nrows_visible": {
+          "$ref": "#/definitions/Count"
+        },
+        "row_ids": {
+          "type": "object",
+          "properties": {
+            "encoding": {
+              "type": "string",
+              "enum": [
+                "i32",
+                "i64"
+              ]
+            },
+            "values": {
+              "$ref": "#/definitions/BufRef"
+            }
+          },
+          "required": [
+            "encoding",
+            "values"
+          ],
+          "additionalProperties": false,
+          "description": "The original row numbers. Present for sorted or filtered views."
+        },
+        "columns": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/PageColumn"
+          }
+        }
+      },
+      "required": [
+        "view_id",
+        "view_version",
+        "row_start",
+        "row_count",
+        "nrows_visible",
+        "columns"
+      ],
+      "additionalProperties": false,
+      "description": "The `result` of get_page. The cells are in the frame payload."
+    },
+    "BufRef": {
+      "type": "object",
+      "properties": {
+        "offset": {
+          "$ref": "#/definitions/Count"
+        },
+        "length": {
+          "$ref": "#/definitions/Count"
+        }
+      },
+      "required": [
+        "offset",
+        "length"
+      ],
+      "additionalProperties": false,
+      "description": "A byte range in the frame payload. `offset` is a multiple of 8."
+    },
+    "PageColumn": {
+      "type": "object",
+      "properties": {
+        "col": {
+          "$ref": "#/definitions/Count"
+        },
+        "encoding": {
+          "$ref": "#/definitions/Encoding"
+        },
+        "values": {
+          "$ref": "#/definitions/BufRef"
+        },
+        "data": {
+          "$ref": "#/definitions/BufRef",
+          "description": "Only for utf8: the UTF-8 bytes."
+        },
+        "validity": {
+          "$ref": "#/definitions/BufRef",
+          "description": "One bit for each row, least significant bit first, 1 = present. Absent when no value is missing."
+        },
+        "truncated": {
+          "$ref": "#/definitions/BufRef",
+          "description": "Only for utf8: one bit for each row, 1 = cut at 512 bytes. Absent when no cell was cut."
+        },
+        "dict_version": {
+          "$ref": "#/definitions/Count",
+          "description": "Only for dict32: the dictionary version of the codes."
+        },
+        "dict": {
+          "$ref": "#/definitions/PageDict",
+          "description": "Only for dict32: present when the dicts_known of the request did not have this version."
+        }
+      },
+      "required": [
+        "col",
+        "encoding",
+        "values"
+      ],
+      "additionalProperties": false
+    },
+    "Encoding": {
+      "type": "string",
+      "enum": [
+        "i8",
+        "i16",
+        "i32",
+        "i64",
+        "u8",
+        "u16",
+        "u32",
+        "u64",
+        "f32",
+        "f64",
+        "bool",
+        "utf8",
+        "dict32"
+      ],
+      "description": "How the values of a page column are stored.\n- Numbers: raw little-endian values of that width.\n- \"bool\": one byte for each row, 0 or 1.\n- \"utf8\": `values` contains row_count + 1 int32 offsets into `data`.\n- \"dict32\": int32 codes into the dictionary of the column."
+    },
+    "PageDict": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "$ref": "#/definitions/Count"
+        },
+        "count": {
+          "$ref": "#/definitions/Count",
+          "description": "The number of levels."
+        },
+        "offsets": {
+          "$ref": "#/definitions/BufRef",
+          "description": "count + 1 int32 offsets into `data`."
+        },
+        "data": {
+          "$ref": "#/definitions/BufRef"
+        }
+      },
+      "required": [
+        "version",
+        "count",
+        "offsets",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    "ViewChangeResult": {
+      "type": "object",
+      "properties": {
+        "view_version": {
+          "$ref": "#/definitions/Count"
+        },
+        "nrows_visible": {
+          "$ref": "#/definitions/Count"
+        },
+        "nrows_total": {
+          "$ref": "#/definitions/Count"
+        }
+      },
+      "required": [
+        "view_version",
+        "nrows_visible",
+        "nrows_total"
+      ],
+      "additionalProperties": false
+    },
+    "RangeProfile": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "range"
+        },
+        "min": {
+          "type": [
+            "number",
+            "string",
+            "null"
+          ]
+        },
+        "max": {
+          "type": [
+            "number",
+            "string",
+            "null"
+          ]
+        },
+        "missing": {
+          "$ref": "#/definitions/Count"
+        },
+        "nan": {
+          "$ref": "#/definitions/Count"
+        }
+      },
+      "required": [
+        "kind",
+        "min",
+        "max",
+        "missing"
+      ],
+      "additionalProperties": false
+    },
+    "LevelsProfile": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "levels"
+        },
+        "levels": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "value": {
+                "$ref": "#/definitions/Scalar"
+              },
+              "count": {
+                "$ref": "#/definitions/Count"
+              }
+            },
+            "required": [
+              "value"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "complete": {
+          "type": "boolean",
+          "description": "False when the agent stopped the count of distinct values (at 1,000)."
+        },
+        "missing": {
+          "$ref": "#/definitions/Count"
+        }
+      },
+      "required": [
+        "kind",
+        "levels",
+        "complete",
+        "missing"
+      ],
+      "additionalProperties": false
+    },
+    "EstimateSizeResult": {
+      "type": "object",
+      "properties": {
+        "bytes": {
+          "$ref": "#/definitions/Count"
+        },
+        "is_lower_bound": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "bytes",
+        "is_lower_bound"
+      ],
+      "additionalProperties": false
+    },
+    "Empty": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "An empty object."
+    },
+    "ResponseErr": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "response"
+        },
+        "id": {
+          "$ref": "#/definitions/ReqId"
+        },
+        "error": {
+          "$ref": "#/definitions/ProtoError"
+        }
+      },
+      "required": [
+        "type",
+        "id",
+        "error"
+      ],
+      "additionalProperties": false
+    },
+    "ProtoError": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "$ref": "#/definitions/ErrorCode"
+        },
+        "message": {
+          "type": "string",
+          "description": "One plain sentence."
+        },
+        "detail": {
+          "$ref": "#/definitions/ErrorDetail"
+        }
+      },
+      "required": [
+        "code",
+        "message"
+      ],
+      "additionalProperties": false
+    },
+    "ErrorCode": {
+      "type": "string",
+      "enum": [
+        "TOO_LARGE",
+        "TOO_SLOW",
+        "BUSY",
+        "CANCELLED",
+        "STALE",
+        "NOT_FOUND",
+        "UNSUPPORTED",
+        "BAD_REQUEST",
+        "INTERNAL",
+        "DISCONNECTED"
+      ]
+    },
+    "ErrorDetail": {
+      "type": "object",
+      "properties": {
+        "needed_bytes": {
+          "$ref": "#/definitions/Count"
+        },
+        "available_bytes": {
+          "$ref": "#/definitions/Count"
+        },
+        "estimated_ms": {
+          "$ref": "#/definitions/Count"
+        }
+      },
+      "additionalProperties": {}
+    },
+    "EventMsg": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "event"
+            },
+            "method": {
+              "type": "string",
+              "const": "busy"
+            },
+            "params": {
+              "$ref": "#/definitions/BusyEvent"
+            }
+          },
+          "required": [
+            "type",
+            "method",
+            "params"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "event"
+            },
+            "method": {
+              "type": "string",
+              "const": "idle"
+            },
+            "params": {
+              "$ref": "#/definitions/IdleEvent"
+            }
+          },
+          "required": [
+            "type",
+            "method",
+            "params"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "event"
+            },
+            "method": {
+              "type": "string",
+              "const": "vars_dirty"
+            },
+            "params": {
+              "$ref": "#/definitions/VarsDirtyEvent"
+            }
+          },
+          "required": [
+            "type",
+            "method",
+            "params"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "event"
+            },
+            "method": {
+              "type": "string",
+              "const": "view_stale"
+            },
+            "params": {
+              "$ref": "#/definitions/ViewStaleEvent"
+            }
+          },
+          "required": [
+            "type",
+            "method",
+            "params"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "event"
+            },
+            "method": {
+              "type": "string",
+              "const": "progress"
+            },
+            "params": {
+              "$ref": "#/definitions/ProgressEvent"
+            }
+          },
+          "required": [
+            "type",
+            "method",
+            "params"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "event"
+            },
+            "method": {
+              "type": "string",
+              "const": "bye"
+            },
+            "params": {
+              "$ref": "#/definitions/ByeEvent"
+            }
+          },
+          "required": [
+            "type",
+            "method",
+            "params"
+          ],
+          "additionalProperties": false
+        }
+      ],
+      "description": "From the agent to the extension, without a request."
+    },
+    "BusyEvent": {
+      "type": "object",
+      "properties": {
+        "exec_count": {
+          "$ref": "#/definitions/Count"
+        }
+      },
+      "additionalProperties": false
+    },
+    "IdleEvent": {
+      "type": "object",
+      "properties": {
+        "generation": {
+          "$ref": "#/definitions/Count",
+          "description": "Increases by one for each completed user command."
+        },
+        "exec_count": {
+          "$ref": "#/definitions/Count"
+        }
+      },
+      "required": [
+        "generation"
+      ],
+      "additionalProperties": false
+    },
+    "VarsDirtyEvent": {
+      "type": "object",
+      "properties": {
+        "generation": {
+          "$ref": "#/definitions/Count"
+        }
+      },
+      "required": [
+        "generation"
+      ],
+      "additionalProperties": false
+    },
+    "ViewStaleEvent": {
+      "type": "object",
+      "properties": {
+        "view_id": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string",
+          "enum": [
+            "data_changed",
+            "shape_changed",
+            "removed"
+          ]
+        }
+      },
+      "required": [
+        "view_id",
+        "reason"
+      ],
+      "additionalProperties": false
+    },
+    "ProgressEvent": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/definitions/ReqId",
+          "description": "The request that this progress is for."
+        },
+        "done": {
+          "$ref": "#/definitions/Count"
+        },
+        "total": {
+          "$ref": "#/definitions/Count"
+        },
+        "phase": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "done",
+        "total"
+      ],
+      "additionalProperties": false
+    },
+    "ByeEvent": {
+      "type": "object",
+      "properties": {
+        "reason": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "RequestMap": {
+      "type": "object",
+      "properties": {
+        "list_variables": {
+          "type": "object",
+          "properties": {
+            "params": {
+              "$ref": "#/definitions/ListVariablesParams"
+            },
+            "result": {
+              "$ref": "#/definitions/ListVariablesResult"
+            }
+          },
+          "required": [
+            "params",
+            "result"
+          ],
+          "additionalProperties": false
+        },
+        "get_children": {
+          "type": "object",
+          "properties": {
+            "params": {
+              "$ref": "#/definitions/GetChildrenParams"
+            },
+            "result": {
+              "$ref": "#/definitions/GetChildrenResult"
+            }
+          },
+          "required": [
+            "params",
+            "result"
+          ],
+          "additionalProperties": false
+        },
+        "get_value_preview": {
+          "type": "object",
+          "properties": {
+            "params": {
+              "$ref": "#/definitions/GetValuePreviewParams"
+            },
+            "result": {
+              "$ref": "#/definitions/TextResult"
+            }
+          },
+          "required": [
+            "params",
+            "result"
+          ],
+          "additionalProperties": false
+        },
+        "open_view": {
+          "type": "object",
+          "properties": {
+            "params": {
+              "$ref": "#/definitions/OpenViewParams"
+            },
+            "result": {
+              "$ref": "#/definitions/OpenViewResult"
+            }
+          },
+          "required": [
+            "params",
+            "result"
+          ],
+          "additionalProperties": false
+        },
+        "get_page": {
+          "type": "object",
+          "properties": {
+            "params": {
+              "$ref": "#/definitions/GetPageParams"
+            },
+            "result": {
+              "$ref": "#/definitions/PageHeader"
+            }
+          },
+          "required": [
+            "params",
+            "result"
+          ],
+          "additionalProperties": false
+        },
+        "set_sort": {
+          "type": "object",
+          "properties": {
+            "params": {
+              "$ref": "#/definitions/SetSortParams"
+            },
+            "result": {
+              "$ref": "#/definitions/ViewChangeResult"
+            }
+          },
+          "required": [
+            "params",
+            "result"
+          ],
+          "additionalProperties": false
+        },
+        "set_filter": {
+          "type": "object",
+          "properties": {
+            "params": {
+              "$ref": "#/definitions/SetFilterParams"
+            },
+            "result": {
+              "$ref": "#/definitions/ViewChangeResult"
+            }
+          },
+          "required": [
+            "params",
+            "result"
+          ],
+          "additionalProperties": false
+        },
+        "column_profile": {
+          "type": "object",
+          "properties": {
+            "params": {
+              "$ref": "#/definitions/ColumnProfileParams"
+            },
+            "result": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/RangeProfile"
+                },
+                {
+                  "$ref": "#/definitions/LevelsProfile"
+                }
+              ]
+            }
+          },
+          "required": [
+            "params",
+            "result"
+          ],
+          "additionalProperties": false
+        },
+        "get_cell": {
+          "type": "object",
+          "properties": {
+            "params": {
+              "$ref": "#/definitions/GetCellParams"
+            },
+            "result": {
+              "$ref": "#/definitions/TextResult"
+            }
+          },
+          "required": [
+            "params",
+            "result"
+          ],
+          "additionalProperties": false
+        },
+        "estimate_size": {
+          "type": "object",
+          "properties": {
+            "params": {
+              "$ref": "#/definitions/EstimateSizeParams"
+            },
+            "result": {
+              "$ref": "#/definitions/EstimateSizeResult"
+            }
+          },
+          "required": [
+            "params",
+            "result"
+          ],
+          "additionalProperties": false
+        },
+        "close_view": {
+          "type": "object",
+          "properties": {
+            "params": {
+              "$ref": "#/definitions/CloseViewParams"
+            },
+            "result": {
+              "$ref": "#/definitions/Empty"
+            }
+          },
+          "required": [
+            "params",
+            "result"
+          ],
+          "additionalProperties": false
+        },
+        "cancel": {
+          "type": "object",
+          "properties": {
+            "params": {
+              "$ref": "#/definitions/CancelParams"
+            },
+            "result": {
+              "$ref": "#/definitions/Empty"
+            }
+          },
+          "required": [
+            "params",
+            "result"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "list_variables",
+        "get_children",
+        "get_value_preview",
+        "open_view",
+        "get_page",
+        "set_sort",
+        "set_filter",
+        "column_profile",
+        "get_cell",
+        "estimate_size",
+        "close_view",
+        "cancel"
+      ],
+      "additionalProperties": false
+    },
+    "Method": {
+      "type": "string",
+      "enum": [
+        "list_variables",
+        "get_children",
+        "get_value_preview",
+        "open_view",
+        "get_page",
+        "set_sort",
+        "set_filter",
+        "column_profile",
+        "get_cell",
+        "estimate_size",
+        "close_view",
+        "cancel"
+      ]
+    },
+    "EventMap": {
+      "type": "object",
+      "properties": {
+        "busy": {
+          "$ref": "#/definitions/BusyEvent"
+        },
+        "idle": {
+          "$ref": "#/definitions/IdleEvent"
+        },
+        "vars_dirty": {
+          "$ref": "#/definitions/VarsDirtyEvent"
+        },
+        "view_stale": {
+          "$ref": "#/definitions/ViewStaleEvent"
+        },
+        "progress": {
+          "$ref": "#/definitions/ProgressEvent"
+        },
+        "bye": {
+          "$ref": "#/definitions/ByeEvent"
+        }
+      },
+      "required": [
+        "busy",
+        "idle",
+        "vars_dirty",
+        "view_stale",
+        "progress",
+        "bye"
+      ],
+      "additionalProperties": false
+    },
+    "EventName": {
+      "type": "string",
+      "enum": [
+        "busy",
+        "idle",
+        "vars_dirty",
+        "view_stale",
+        "progress",
+        "bye"
+      ]
+    }
+  },
+  "$id": "https://varpane.dev/protocol/v1/protocol.schema.json",
+  "title": "Env vieweR wire protocol v1 (generated from protocol/types.ts; do not edit)",
+  "$ref": "#/definitions/Header"
+}

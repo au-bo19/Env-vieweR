@@ -1,0 +1,11 @@
+{
+  // Type-checks the table viewer webview with the DOM library and no Node types.
+  // The pure modules (webview/grid/core, webview/shared) are also checked by the root tsconfig,
+  // because the Node tests import them.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "lib": ["es2023", "dom", "dom.iterable"],
+    "types": []
+  },
+  "include": ["webview/**/*.ts", "protocol/types.ts", "protocol/page.ts"]
+}

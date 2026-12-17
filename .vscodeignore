@@ -1,0 +1,21 @@
+# A whitelist: the first line removes all files, then the next lines add the files that the extension needs at
+# run time. Later lines win. Examine the result with `npx vsce ls`.
+**
+!package.json
+!README.md
+!CHANGELOG.md
+!LICENSE
+!media/icon.png
+!media/varpane.svg
+!dist/package.json
+!dist/extension.js
+!dist/webview/grid.js
+!dist/webview/grid.css
+!dist/webview/variables.js
+!dist/webview/variables.css
+# The agents run in the sessions of the user from the folder of the installed extension (VARPANE_AGENT_DIR).
+!agents/python/bootstrap/sitecustomize.py
+!agents/python/varpane_agent/**/*.py
+!agents/julia/*.jl
+!agents/julia/VarPaneAgent/Project.toml
+!agents/julia/VarPaneAgent/src/**
