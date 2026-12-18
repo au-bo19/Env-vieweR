@@ -228,6 +228,37 @@ describe('session registry with the mock agent', () => {
     await until(() => s.state === 'idle' && s.varsGeneration === 1, 3000, 'idle and refreshed');
   });
 
+  // A sort or filter that is longer than busyTimeoutMs is not user code. No idle event comes after it, so a busy
+  // state that only an idle event ends would stay until the next command of the user.
+  test('a job longer than busyTimeoutMs does not make the session busy', async () => {
+    const { result: v } = await s.conn.request('open_view', { path: [{ name: 'small' }] });
+    agent.control('jobdelay 700');
+    await agent.waitFor('jobdelay');
+    const t0 = performance.now();
+    await s.conn.request('set_filter', { view_id: v.view_id, filters: [], search: { text: 'a' } });
+    assert.ok(performance.now() - t0 > 600, 'the job was longer than the timeout');
+    assert.deepEqual(states, []);
+  });
+
+  test('a late reply without an idle event ends the busy state of the timeout', async () => {
+    const { result: v } = await s.conn.request('open_view', { path: [{ name: 'small' }] });
+    agent.control('silent 700');
+    await agent.waitFor('silent');
+    await s.conn.request('get_page', { view_id: v.view_id, row_start: 0, row_count: 10, columns: [0], dicts_known: {} });
+    assert.deepEqual(states, ['busy:unresponsive', 'idle']);
+    assert.equal(s.busyReason, undefined);
+  });
+
+  test('a stall while user code runs: the reply of the agent does not end the busy state of the event', async () => {
+    agent.control('silent 500 busy');
+    await until(() => s.state === 'busy', 2000, 'busy event');
+    const p = s.conn.request('get_value_preview', { path: [{ name: 'x' }], max_chars: 10 });
+    await until(() => s.busyReason === 'unresponsive', 1000, 'unresponsive');
+    await p;
+    assert.equal(s.state, 'busy');
+    assert.equal(s.busyReason, 'event');
+  });
+
   test('aborting a request during a stall rejects it at once; the late reply is dropped', async () => {
     agent.control('run 600');
     await until(() => s.state === 'busy', 2000, 'busy');

@@ -3,7 +3,9 @@
  *
  * The busy rule: an agent can be unable to reply while user code runs (Julia does not run libuv tasks
  * then). Thus, if no frame of any kind arrives within `busyTimeoutMs` of a request, the connection fires
- * `onUnresponsive`. The request stays open, and the connection still delivers its late reply. A request
+ * `onUnresponsive`, and then `onResponsive` when the agent sends frames again. A job (a sort, for example) can
+ * be silent for longer: its first sign of life is a progress event, JOB_PROGRESS_MS after its start.
+ * The request stays open, and the connection still delivers its late reply. A request
  * does not time out by itself: the caller aborts it with an AbortSignal (which also sends `cancel`).
  * Only a closed socket ends the connection. It then fails the pending requests with DISCONNECTED.
  *
@@ -72,6 +74,11 @@ interface Pending {
   cleanup?: () => void;
 }
 
+/** The requests that the agents run as jobs. They reply when the job is complete, and send progress before that. */
+const JOB_METHODS: ReadonlySet<Method> = new Set<Method>(['set_sort', 'set_filter', 'column_profile', 'estimate_size']);
+/** The time from the start of a job to its first progress event (protocol/README.md "Progress"). */
+const JOB_PROGRESS_MS = 250;
+
 const SESSION_KINDS: readonly SessionKind[] = ['repl', 'native_repl', 'kernel'];
 
 /** Returns a description of the problem in a hello, or null. The token check is separate. */
@@ -106,12 +113,15 @@ export class AgentConnection {
   private readonly onReadyEmitter = new Emitter<AgentConnection>();
   private readonly onEventEmitter = new Emitter<EventMsg>();
   private readonly onUnresponsiveEmitter = new Emitter<{ method: string; id: number; waitedMs: number }>();
+  private readonly onResponsiveEmitter = new Emitter<{ busy: boolean }>();
   private readonly onCloseEmitter = new Emitter<{ reason: string }>();
   /** The handshake was successful. */
   readonly onReady = this.onReadyEmitter.event;
   readonly onEvent = this.onEventEmitter.event;
   /** No frame arrived within busyTimeoutMs of a request: the session is busy, not dead. */
   readonly onUnresponsive = this.onUnresponsiveEmitter.event;
+  /** The agent sent frames again after onUnresponsive. Fires after those frames. `busy`: one of them was a BUSY error. */
+  readonly onResponsive = this.onResponsiveEmitter.event;
   readonly onClose = this.onCloseEmitter.event;
 
   /** The time of the last received frame (performance.now()). */
@@ -122,6 +132,10 @@ export class AgentConnection {
   private readonly pending = new Map<number, Pending>();
   private nextId = 1;
   private closed = false;
+  /** onUnresponsive fired, and no frame arrived after it. */
+  private silent = false;
+  /** A BUSY error is in the frames that onData handles now. */
+  private sawBusy = false;
   private handshakeTimer: ReturnType<typeof setTimeout> | undefined;
   private readonly sock: Socket;
   private readonly opts: ConnectionOptions;
@@ -162,9 +176,10 @@ export class AgentConnection {
       const sentAt = performance.now();
       const timer = setTimeout(() => {
         if (this.pending.has(id) && this.lastFrameAt < sentAt) {
+          this.silent = true;
           this.onUnresponsiveEmitter.fire({ method, id, waitedMs: performance.now() - sentAt });
         }
-      }, this.opts.busyTimeoutMs);
+      }, this.opts.busyTimeoutMs + (JOB_METHODS.has(method) ? JOB_PROGRESS_MS : 0));
       timer.unref?.();
       const p: Pending = { method, sentAt, resolve: resolve as (r: Reply<Method>) => void, reject, timer };
       if (opts.signal) {
@@ -199,6 +214,7 @@ export class AgentConnection {
     this.onReadyEmitter.dispose();
     this.onEventEmitter.dispose();
     this.onUnresponsiveEmitter.dispose();
+    this.onResponsiveEmitter.dispose();
     this.onCloseEmitter.dispose();
   }
 
@@ -225,6 +241,7 @@ export class AgentConnection {
       return;
     }
     this.lastFrameAt = performance.now();
+    this.sawBusy = false;
     for (const f of frames) {
       if (this.closed) return;
       this.framesIn.count++;
@@ -232,7 +249,11 @@ export class AgentConnection {
       if (this.hello) this.onFrame(f);
       else this.onHandshakeFrame(f);
     }
-    if (this.decoder.error) this.protocolError(`${this.decoder.error.kind}: ${this.decoder.error.message}`);
+    if (this.decoder.error) return this.protocolError(`${this.decoder.error.kind}: ${this.decoder.error.message}`);
+    if (this.silent && frames.length > 0) {
+      this.silent = false;
+      this.onResponsiveEmitter.fire({ busy: this.sawBusy });
+    }
   }
 
   private protocolError(msg: string): void {
@@ -284,6 +305,8 @@ export class AgentConnection {
   private onFrame(f: Frame): void {
     const h = f.header;
     if (h.type === 'response') {
+      // Also for a reply to a cancelled request, which the code below drops.
+      if ((h.error as Partial<ProtoError> | undefined)?.code === 'BUSY') this.sawBusy = true;
       const id = h.id as number;
       const p = this.pending.get(id);
       if (!p) {

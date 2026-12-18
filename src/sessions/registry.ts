@@ -4,7 +4,8 @@
  * States
  * - idle: the agent replies. The registry can get its variables.
  * - busy: user code runs. The state starts with a `busy` event, a BUSY error, a list with busy=true, or when the
- *   agent sends nothing for busyTimeoutMs after a request. The last snapshot stays visible.
+ *   agent sends nothing for busyTimeoutMs after a request. The last snapshot stays visible. After a timeout, the
+ *   state from before it comes back when the agent sends frames again: an idle event comes only after user code.
  * - disconnected: the socket closed. The record stays (in gray) for graceMs. Then the registry removes it.
  *
  * Links and restarts
@@ -98,6 +99,8 @@ export class SessionRegistry {
   private readonly inflight = new Map<string, Promise<void>>();
   private readonly again = new Set<string>();
   private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();
+  /** The state before the agent became silent, for each session whose busyReason is "unresponsive". */
+  private readonly beforeSilence = new Map<string, { state: SessionState; reason: Session['busyReason'] }>();
   private readonly subs = new Map<string, Disposable[]>();
   private readonly onDidChangeEmitter = new Emitter<SessionChange>();
   private readonly onEventEmitter = new Emitter<{ session: Session; event: EventMsg }>();
@@ -230,7 +233,15 @@ export class SessionRegistry {
       conn.onEvent((e) => this.onAgentEvent(s, e)),
       conn.onUnresponsive(({ method, waitedMs }) => {
         this.log.debug(`${s.label}: no reply to ${method} in ${Math.round(waitedMs)} ms, treating as busy`);
+        const before = this.beforeSilence.get(s.id) ?? { state: s.state, reason: s.busyReason };
         this.setState(s, 'busy', 'unresponsive');
+        this.beforeSilence.set(s.id, before);
+      }),
+      conn.onResponsive(({ busy }) => {
+        const before = this.beforeSilence.get(s.id);
+        if (!before) return; // an event or a list gave the state
+        if (busy) this.setState(s, 'busy', 'error'); // user code runs, and the idle event comes after it
+        else this.setState(s, before.state, before.reason);
       }),
       conn.onClose(() => this.onDisconnect(s)),
     ]);
@@ -343,6 +354,7 @@ export class SessionRegistry {
 
   private setState(s: Session, state: SessionState, reason?: Session['busyReason']): void {
     if (s.state === 'disconnected') return;
+    this.beforeSilence.delete(s.id);
     if (state === 'busy') s.busyReason = reason;
     else delete s.busyReason;
     if (s.state === state) return;
@@ -352,6 +364,7 @@ export class SessionRegistry {
   }
 
   private onDisconnect(s: Session): void {
+    this.beforeSilence.delete(s.id);
     s.state = 'disconnected';
     delete s.busyReason;
     s.disconnectedAt = Date.now();

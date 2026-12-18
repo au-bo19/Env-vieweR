@@ -161,7 +161,7 @@ Each session tells the extension that it exists. Thus the extension does not hav
 - Each record contains the ID, the language, the kind, the label, the process ID, the working directory, the state (idle, busy or disconnected), `last_exec_at`, `generation` and the cached variable list.
 - Labels are, for example, "Julia REPL", "analysis.ipynb · Python 3.12", "Interactive · scratch.py" and "Python terminal 2".
 - Each VS Code window has its own socket. A session belongs to the window whose environment it got.
-- **The busy rule.** An agent can be unable to reply while user code runs. A Julia agent is an example: during user code that does not yield, Julia does not run the libuv tasks that serve the socket. Thus, if no frame comes within 250 ms of a request, the extension shows the session as busy (`envViewer.busyTimeoutMs`). The request stays open, and a late reply is still used. Only a closed socket ends a connection.
+- **The busy rule.** An agent can be unable to reply while user code runs. A Julia agent is an example: during user code that does not yield, Julia does not run the libuv tasks that serve the socket. Thus, if no frame comes within 250 ms of a request, the extension shows the session as busy (`envViewer.busyTimeoutMs`). For a job (a sort, a filter, a profile or a size estimate), the limit is 250 ms more, because the first `progress` event of a job comes 250 ms after its start. When the agent sends frames again, the session goes back to its state from before the silence. Thus a slow agent does not stay busy: an `idle` event comes only after user code. The request stays open, and a late reply is still used. Only a closed socket ends a connection.
 
 ### Follow mode
 

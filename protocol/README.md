@@ -48,7 +48,7 @@ u32 frame_len | u32 header_len | header (UTF-8 JSON object) | payload (bytes)
    - More than one request can be in progress, and the responses can come in any order.
    - `cancel {id}` makes the target request fail with `CANCELLED`. If the target request is already complete, its result does not change. `cancel` always replies with `{}`.
 4. **Busy agents.** An agent that cannot reply while user code runs replies later. A Julia agent is an example: while user code runs without a yield, Julia does not run the tasks that serve the socket.
-   - If the extension receives nothing within 250 ms of a request, it shows the session as busy. Agents do not need a heartbeat.
+   - If the extension receives nothing within 250 ms of a request (500 ms for a job), it shows the session as busy until the agent sends frames again. Agents do not need a heartbeat.
    - An agent that can find that it is busy (the frame check of the Python agent) replies with `BUSY` immediately.
 5. **Idle and generation.** After each user command, the agent sends `idle {generation}`. The value of `generation` increases by one.
 6. **Variable lists.** `list_variables` returns only the changes (`full: false`) when `since_generation` is equal to the generation of the last list that the agent sent. In all other cases, it returns all variables (`full: true`).

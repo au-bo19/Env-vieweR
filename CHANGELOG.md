@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.1 (preview), 2026-12-18
+
+- Corrected: after a sort or filter that took more than 250 ms to reply, the session showed as "running…" until the next command. Now, only your code and an agent that does not reply show as "running…".
+
 ## 0.1.0 (preview), 2026-12-17
 
 This is the first release. It is tested on Windows 11. Linux and macOS are not tested.

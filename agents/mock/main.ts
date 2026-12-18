@@ -11,6 +11,8 @@
  *                   (no replies, as a Julia agent that user code stops), then changes variables and sends idle
  *   runasync <ms>   user code runs for <ms>, but the agent continues to reply and sends BUSY (as the frame
  *                   check of the Python agent does). Running jobs stop during this time
+ *   silent <ms> [busy]  the agent sends nothing for <ms>, and no idle event comes after that (the agent itself is slow).
+ *                   With busy: a busy event goes out first (user code runs)
  *   dirty           the variables change without a command (vars_dirty)
  *   jobdelay <ms>   each sort and filter job takes <ms> more (after the first screen of a sort), with progress. 0 ends it
  *   toolarge [off]  the next set_sort or set_filter replies with TOO_LARGE. `toolarge off` removes a pending one (the soak test)
@@ -556,6 +558,17 @@ rl.on('line', (line) => {
         finishRun();
       }, ms);
       break;
+    case 'silent': {
+      // Block the event loop without an idle event after it (the agent itself is slow). `busy`: user code runs, so send busy first.
+      const block = () => {
+        out({ event: 'silent', ms });
+        const end = Date.now() + ms;
+        setImmediate(() => { while (Date.now() < end) { /* busy loop */ } });
+      };
+      if (b === 'busy') sendEvent({ type: 'event', method: 'busy', params: { exec_count: vars.execCount + 1 } }, block);
+      else block();
+      break;
+    }
     case 'dirty':
       vars.mutate();
       sendEvent({ type: 'event', method: 'vars_dirty', params: { generation: vars.generation } });
