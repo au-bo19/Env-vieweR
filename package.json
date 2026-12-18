@@ -1,7 +1,7 @@
 {
   "name": "env-viewer",
   "displayName": "Env vieweR",
-  "description": "Live variables from Julia and Python sessions, and a fast grid for tables of up to 30M rows.",
+  "description": "Live variables from Julia and Python sessions, and a fast grid for large tables.",
   "version": "0.1.1",
   "preview": true,
   "publisher": "varpane-dev",

@@ -19,7 +19,7 @@ This is the first release. It is tested on Windows 11. Linux and macOS are not t
 
 ### The table viewer
 
-- Opens pandas, polars and pyarrow tables, numpy arrays and Julia Tables.jl sources (which include DataFrames), with up to 30 million rows. The viewer reads only the rows on the screen.
+- Opens large pandas, polars and pyarrow tables, numpy arrays and Julia Tables.jl sources (which include DataFrames). The viewer reads only the rows on the screen.
 - **Sort** by one column or by more than one column (Shift+click). The first rows of the new order show before the full sort is complete.
 - **Filter** with a row of filters: ranges for numbers and dates, checklists for categories, and text with "contains", "starts with", "equals" or a regular expression.
 - **Search** all columns (Ctrl+F), go to a row (Ctrl+G), see the full text of a cell, and copy up to 100,000 cells.

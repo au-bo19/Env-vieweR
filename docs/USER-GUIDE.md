@@ -1,8 +1,8 @@
 # Env vieweR user guide
 
-Env vieweR shows the variables of your Julia and Python sessions in the side bar. It also opens tables in a fast grid that can show up to 30 million rows.
+Env vieweR shows the variables of your Julia and Python sessions in the side bar. It also opens large tables in a fast grid.
 
-Env vieweR operates like the Environment pane of RStudio. When you work in a Python or Julia REPL, a notebook or the Interactive Window, the **Variables** pane shows the contents of your session: names, types, sizes and short values. The pane updates after each command. When you open a data frame, the table viewer shows it. The table viewer scrolls through 30 million rows smoothly. It sorts, filters and searches the rows, and your session continues to operate.
+Env vieweR operates like the Environment pane of RStudio. When you work in a Python or Julia REPL, a notebook or the Interactive Window, the **Variables** pane shows the contents of your session: names, types, sizes and short values. The pane updates after each command. When you open a data frame, the table viewer shows it. The table viewer scrolls through large tables smoothly. It sorts, filters and searches the rows, and your session continues to operate.
 
 > **Preview.** This is version 0.1. It is tested on Windows 11 only. Linux and macOS are not tested (refer to [Limits](#limits)).
 
@@ -66,7 +66,7 @@ The pane gets variable lists only while it is visible. When the pane is hidden, 
 
 ## The table viewer
 
-The viewer reads only the rows on the screen. Thus, a table with 30 million rows opens as quickly as a small table.
+The viewer reads only the rows on the screen. Thus, a large table opens as quickly as a small table.
 
 | To | Do this |
 | --- | --- |

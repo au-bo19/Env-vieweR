@@ -6,7 +6,7 @@ The internal name of the project is VarPane. The code keeps this name in the age
 
 ## Goals
 
-Env vieweR is a VS Code extension. It shows the live variables of Julia and Python sessions in the side bar, as the Environment pane of RStudio does. It opens tables in a fast grid that can sort and filter. A table of 20 to 30 million rows must open, scroll, sort and filter. These operations must not stop or crash the session that holds the table.
+Env vieweR is a VS Code extension. It shows the live variables of Julia and Python sessions in the side bar, as the Environment pane of RStudio does. It opens tables in a fast grid that can sort and filter. A large table must open, scroll, sort and filter. These operations must not stop or crash the session that holds the table.
 
 **Supported sessions**
 
