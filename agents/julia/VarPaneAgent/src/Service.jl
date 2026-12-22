@@ -15,13 +15,25 @@ mutable struct Service
     on_worker::Any
     inflight::Dict{Int,Job}
     ilock::ReentrantLock
+    is_cancelled::Any       # (request ID) -> Bool: a cancel came for it (Agent.jl sets it)
 end
 
 Service(ns=Main; hidden=(s, x) -> false) = Service(ns, hidden, Listing(), Views(), 0, ReqCtx(), () -> false, f -> f(),
-    Dict{Int,Job}(), ReentrantLock())
+    Dict{Int,Job}(), ReentrantLock(), rid -> false)
 
 """A new connection: no baseline for differences, no views."""
-reset!(s::Service) = (reset!(s.listing); empty!(s.views); s)
+function reset!(s::Service)
+    reset!(s.listing)
+    empty!(s.views)
+    # Profiles and size estimates belong to no view. The new connection can use their request IDs again.
+    jobs = lock(s.ilock) do
+        js = collect(values(s.inflight))
+        empty!(s.inflight)
+        js
+    end
+    foreach(j -> cancel!(j, "The connection closed."), jobs)
+    s
+end
 
 function service_items(s::Service)
     out = Tuple{String,Any}[]
@@ -116,13 +128,13 @@ end
 
 function m_open_view(s::Service, p::Dict{String,Any})
     path = get(p, "path", nothing)
-    x = service_resolve(s, path)
+    x, derived = lookup(s.ns, path)
     ti = classify(typeof(x))
     a = ti.adapter
     if a === nothing || adapter_info(a, x)["viewable"] !== true
         throw(unsupported("A $(ti.type_name) cannot be shown as a table."))
     end
-    open_view!(s.views, Any[path...], x, a), nothing
+    open_view!(s.views, Any[path...], x, a, derived), nothing
 end
 
 function m_get_page(s::Service, p::Dict{String,Any})
@@ -216,10 +228,14 @@ function service_cancel!(s::Service, rid::Int)
     false
 end
 
+"""Registers the job of the current request, before the job starts."""
 function track!(s::Service, j::Job)
     rid = s.ctx.rid
     lock(() -> (s.inflight[rid] = j), s.ilock)
-    on_finish!(j, () -> lock(() -> delete!(s.inflight, rid), s.ilock))
+    on_finish!(j, () -> lock(() -> (get(s.inflight, rid, nothing) === j && delete!(s.inflight, rid)), s.ilock))
+    # A cancel that came while the handler prepared the job did not find it. The reader adds the ID first and
+    # then looks for the job, so one of the two sees the other.
+    s.is_cancelled(rid) && cancel!(j)
     nothing
 end
 
@@ -232,7 +248,7 @@ end
 function m_set_sort(s::Service, p::Dict{String,Any})
     v, obj = view_and_obj(s, p)
     keys = parse_keys(src_columns(v.source), get(p, "keys", nothing))
-    track!(s, start_sort!(v, obj, keys, get(p, "keys", nothing), s.ctx, s.busy))
+    start_sort!(v, obj, keys, get(p, "keys", nothing), s.ctx, s.busy, j -> track!(s, j))
     DEFERRED, nothing
 end
 
@@ -240,7 +256,7 @@ function m_set_filter(s::Service, p::Dict{String,Any})
     v, obj = view_and_obj(s, p)
     filters, search = get(p, "filters", nothing), get(p, "search", nothing)
     check_filters(src_columns(v.source), filters, search)
-    track!(s, start_filter!(v, obj, Any[filters...], search, s.ctx, s.busy, s.on_worker))
+    start_filter!(v, obj, Any[filters...], search, s.ctx, s.busy, s.on_worker, j -> track!(s, j))
     DEFERRED, nothing
 end
 
@@ -249,9 +265,10 @@ function m_column_profile(s::Service, p::Dict{String,Any})
     c, kind = get(p, "col", nothing), get(p, "kind", nothing)
     (c isa Int && 0 <= c < length(src_columns(v.source))) || throw(bad_request("col out of range"))
     kind in ("range", "levels") || throw(bad_request("kind must be \"range\" or \"levels\""))
-    hit = get(v.profiles, (c, kind), nothing)
+    # A command of the user can change values in place: a profile is used again only before the next command
+    hit = lock(() -> get(v.profiles, (c, kind, v.checked_gen), nothing), v.vlock)
     hit === nothing || return hit, nothing
-    track!(s, start_profile!(v, obj, c, kind, s.ctx, s.busy))
+    start_profile!(v, obj, c, kind, s.ctx, s.busy, j -> track!(s, j))
     DEFERRED, nothing
 end
 

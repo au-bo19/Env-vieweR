@@ -1,7 +1,10 @@
 // The selection, the copy limit of 100,000 cells, the TSV escapes, and the column layout.
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Selection, cellCount, copyRefusal, rowChunks, toTsv, tsvField } from '../../webview/grid/core/selection.ts';
+import { PageBuilder, decodePage } from '../../protocol/page.ts';
+import { encodeFrame, FrameDecoder } from '../../protocol/framing.ts';
+import type { ColumnInfo, LogicalType, PageHeader } from '../../protocol/types.ts';
+import { Selection, addCopyRows, cellCount, copyRefusal, fullCellText, rowChunks, toTsv, tsvField } from '../../webview/grid/core/selection.ts';
 import { ColumnLayout, MIN_COL_W } from '../../webview/grid/core/layout.ts';
 
 describe('selection and copy', () => {
@@ -30,6 +33,32 @@ describe('selection and copy', () => {
     assert.equal(tsvField('line1\nline2'), '"line1\nline2"');
     assert.equal(tsvField('say "hi"'), '"say ""hi"""');
     assert.equal(toTsv([['id', 'name'], ['1', 'a\tb'], ['2', '']]), 'id\tname\n1\t"a\tb"\n2\t');
+  });
+
+  test('a copy and the cell popover give full values, with missing values and NaN as the grid shows them', () => {
+    const n = 4;
+    const b = new PageBuilder(n);
+    const big = 2n ** 63n - 1n;
+    b.numeric(0, 'f64', (a) => { a[0] = 0.1 + 0.2; a[1] = NaN; a[2] = -Infinity; a[3] = 123456789.123; });
+    b.numeric(1, 'f32', (a) => { a[0] = 0.1; a[1] = 3.14159274; a[2] = 1e-30; a[3] = 5; }, (i) => i !== 3);
+    b.numeric(2, 'i64', (a) => { a[0] = big; a[1] = -big; a[2] = 0n; a[3] = 1n; });
+    b.numeric(3, 'u64', (a) => { a[0] = 2n ** 64n - 1n; a[1] = 0n; a[2] = 0n; a[3] = 1n; });
+    b.numeric(4, 'i64', (a) => { a[0] = 1_500_000_000_000_000_001n; a[1] = 0n; a[2] = 0n; a[3] = 0n; });
+    b.numeric(5, 'i64', (a) => { a[0] = 1n; a[1] = 0n; a[2] = 0n; a[3] = 0n; });
+    b.utf8(6, (i) => ['12345678901234567890.123456789', 'a', 'b', 'c'][i]!);
+    const header: PageHeader = { view_id: 'v', view_version: 1, row_start: 0, row_count: n, nrows_visible: n, columns: b.columns };
+    const [f] = new FrameDecoder().push(encodeFrame({ type: 'response', id: 1, result: header }, b.w.parts));
+    const page = decodePage(f!.header.result as PageHeader, f!.buffer, f!.payloadOffset, f!.payloadLength);
+    const types: LogicalType[] = ['float64', 'float32', 'int64', 'uint64', 'datetime', 'duration', 'decimal'];
+    const columns: ColumnInfo[] = types.map((t) => ({ name: t, logical_type: t, type_name: t, unit: 'ns', nullable: true, sortable: true, filterable: true }));
+    const rows: string[][] = [];
+    assert.equal(addCopyRows(rows, page, columns, [0, 1, 2, 3, 4, 5, 6]), 0);
+    assert.deepEqual(rows[0], ['0.30000000000000004', '0.1', '9223372036854775807', '18446744073709551615',
+      '2017-07-14 02:40:00.000000001', '00:00:00.000000001', '12345678901234567890.123456789']);
+    assert.deepEqual(rows.map((r) => r[0]), ['0.30000000000000004', 'NaN', '-Inf', '123456789.123']);
+    assert.deepEqual(rows.map((r) => r[1]), ['0.1', '3.1415927', '1e-30', 'NA']);
+    assert.equal(fullCellText(page, columns, 0, 3), '123456789.123');
+    assert.equal(fullCellText(page, columns, 9, 0), '', 'a column that is not in the page');
   });
 
   test('copy fetches rows in chunks', () => {

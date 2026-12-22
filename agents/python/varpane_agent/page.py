@@ -16,6 +16,7 @@ from typing import Any, Dict, List, Optional, Sequence
 
 from . import config
 from .errors import ProtoError
+from .protocol import encode_text as encode_str
 
 ALIGN = 8
 _PAD = bytes(ALIGN)
@@ -47,7 +48,7 @@ def cut_utf8(b: bytes, limit: int) -> bytes:
 def encode_text(s: Any) -> bytes:
     if isinstance(s, (bytes, bytearray)):
         return bytes(s)
-    return str.encode(s, "utf-8", "replace")
+    return encode_str(s)
 
 
 class PageWriter:

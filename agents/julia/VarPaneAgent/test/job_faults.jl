@@ -8,6 +8,8 @@
 # 6. A busy session: the job stops. The command of the user takes the same time as alone (within 5%).
 # 8. A regex that backtracks: the match limit of PCRE gives BAD_REQUEST. The user can cancel a slow regex.
 # 9. A new sort or filter replaces a running job: the view versions never go down, also if the old job ends late.
+# 10. All orders of a cancel, a job, a waiting page and a closed connection: one reply for each request. The test
+#     calls the reader (dispatch) and the worker by hand, so it gives the order of all steps.
 
 struct Evil6
     x::Int
@@ -83,6 +85,44 @@ VA.src_fingerprint(h::HookSource6, x) = VA.src_fingerprint(h.inner, x)
 VA.src_shape_key(h::HookSource6, x) = VA.src_shape_key(h.inner, x)
 VA.src_snapshot(h::HookSource6, x, c::Int) = (h.hook(); VA.src_snapshot(h.inner, x, c))
 
+"""A connection that keeps the frames, and an agent without tasks."""
+struct Conn10
+    frames::Vector{Any}
+    l::ReentrantLock
+end
+Conn10() = Conn10(Any[], ReentrantLock())
+VA.Protocol.send_frame(c::Conn10, header, payload=nothing) = (lock(() -> push!(c.frames, header), c.l); nothing)
+"""The replies to request rid: the error code, or "OK"."""
+replies10(c::Conn10, rid) = lock(() -> [haskey(f, "error") ? f["error"]["code"] : "OK" for f in c.frames if f["id"] == rid], c.l)
+replied10(c, rid) = timedwait(() -> !isempty(replies10(c, rid)), 30.0; pollint=0.001) === :ok
+function agent10(ns)
+    a = VA.Agent(VA.Service(ns), "repl", "test", "test", "", "")
+    a.service.is_cancelled = rid -> VA.is_cancelled(a, rid)
+    a
+end
+"""The worker does all the work that is in its queue, also the work that comes in the meantime."""
+function work10(a)
+    while isready(a.q)
+        put!(a.q, (:stop,))
+        VA.worker_main(a)
+    end
+end
+send10(a, c, rid, method; kw...) = VA.dispatch(a, c, Dict{String,Any}("type" => "request", "id" => rid, "method" => method,
+    "params" => Dict{String,Any}(String(k) => v for (k, v) in kw)))
+"""As the reader does for a new connection, and for the end of the old one."""
+function connect10(a)
+    a.conn === nothing || (old = a.conn; a.conn = nothing; put!(a.q, (:disconnected, old)))
+    empty!(a.cancelled)
+    c = Conn10()
+    put!(a.q, (:connected, c))
+    a.conn = c
+end
+function open10(a, c, rid, name)
+    send10(a, c, rid, "open_view"; path=np(name))
+    work10(a)
+    only(f for f in c.frames if f["id"] == rid)["result"]["view_id"]
+end
+
 @testset "job faults (in process)" begin
     @testset "1. a user thread resizes the table during snapshots, sorts and filters: OK or STALE" begin
         trace("job faults: 1. resize")
@@ -136,6 +176,26 @@ VA.src_snapshot(h::HookSource6, x, c::Int) = (h.hook(); VA.src_snapshot(h.inner,
         GC.gc(); GC.gc()
         reasons = VA.stale_views!(s)
         @test !isempty(reasons) && reasons[1][2] in ("removed", "data_changed")
+    end
+
+    @testset "a refused sort or filter takes no snapshot" begin
+        n = 100_000
+        s = VA.Service(Dict{Symbol,Any}(:m => (a=rand(n), b=rand(n), c=rand(n))))
+        vid = open6f(s, :m)
+        view = s.views.views[vid]
+        taken = Ref(0)
+        view.source = HookSource6(view.source, () -> (taken[] += 1))
+        # 30 B/row: more than one key needs (20), less than three keys (36) or three filters (31)
+        VA.MEMORY_OVERRIDE[] = () -> (4 << 30, (1 << 30) + 30n)
+        try
+            @test call6f(s, "set_sort"; view_id=vid, keys=Any[K6(0)[1], K6(1)[1], K6(2)[1]]) == (:error, "TOO_LARGE")
+            @test call6f(s, "set_filter"; view_id=vid, filters=Any[Dict{String,Any}("col" => c, "op" => "range", "max" => 0.5) for c in 0:2]) == (:error, "TOO_LARGE")
+            @test taken[] == 0
+            @test call6f(s, "set_sort"; view_id=vid, keys=K6(0)) isa Dict
+            @test taken[] == 1
+        finally
+            VA.MEMORY_OVERRIDE[] = nothing
+        end
     end
 
     @testset "3. cancel at every phase; a cancel after completion" begin
@@ -336,6 +396,136 @@ VA.src_snapshot(h::HookSource6, x, c::Int) = (h.hook(); VA.src_snapshot(h.inner,
             rb = finish9(vid, b, filter(i -> x[i] <= 0.5, down)[1:5])
             @test rb["view_version"] > ra["view_version"]
             @test rb["nrows_visible"] == ra["nrows_visible"]
+        end
+    end
+
+    @testset "10. a cancel in each order: one reply" begin
+        x = rand(20_000)
+        a = agent10(Dict{Symbol,Any}(:t => (x=[3.0, 1.0, 2.0],), :big => (x=x,)))
+        s = a.service
+        c = connect10(a)
+        vid = open10(a, c, 1, :t)
+        view = s.views.views[vid]
+        source = view.source
+        rid = 100
+        jobs = [("set_sort", (keys=K6(0),)), ("set_filter", (filters=Any[Dict{String,Any}("col" => 0, "op" => "range", "min" => 2)],)),
+            ("column_profile", (col=0, kind="range"))]
+        @testset "$method" for (method, params) in jobs
+            # before the worker takes the request
+            rid += 10
+            send10(a, c, rid, method; view_id=vid, params...)
+            send10(a, c, rid + 1, "cancel"; id=rid)
+            work10(a)
+            @test (replies10(c, rid), replies10(c, rid + 1)) == (["CANCELLED"], ["OK"])
+            # while the handler prepares the job. The worker looks for the job again only after its reply
+            rid += 10
+            view.source = HookSource6(source, () -> begin
+                put!(a.q, (:call, () -> @test replied10(c, rid)))
+                send10(a, c, rid + 1, "cancel"; id=rid)
+            end)
+            before = @atomic view.state
+            send10(a, c, rid, method; view_id=vid, params...)
+            work10(a)
+            view.source = source
+            @test (replies10(c, rid), replies10(c, rid + 1)) == (["CANCELLED"], ["OK"])
+            @test (@atomic view.state) === before
+            # while the job runs
+            rid += 10
+            gate = Base.Event()
+            s.busy = () -> (wait(gate); false)
+            send10(a, c, rid, method; view_id=vid, params...)
+            work10(a)
+            @test isempty(replies10(c, rid))
+            send10(a, c, rid + 1, "cancel"; id=rid)
+            notify(gate)
+            @test replied10(c, rid)
+            s.busy = () -> false
+            work10(a)
+            @test replies10(c, rid) == ["CANCELLED"]
+            # after the job
+            rid += 10
+            send10(a, c, rid, method; view_id=vid, params...)
+            work10(a)
+            @test replied10(c, rid)
+            send10(a, c, rid + 1, "cancel"; id=rid)
+            work10(a)
+            @test replies10(c, rid) == ["OK"] && replies10(c, rid + 1) == ["OK"]
+        end
+
+        """A sort that stops after its first screen, with a page that waits for it. Gives (gate, job)."""
+        function waiting10(a, c, rid)
+            s = a.service
+            vid = open10(a, c, rid, :big)
+            view = s.views.views[vid]
+            gate = Base.Event()
+            s.busy = () -> (j = (@atomic view.job); j !== nothing && j.first !== nothing && wait(gate); false)
+            send10(a, c, rid + 1, "set_sort"; view_id=vid, keys=K6(0))
+            work10(a)
+            job = @atomic view.job
+            @test timedwait(() -> job.first !== nothing, 30.0; pollint=0.001) === :ok
+            send10(a, c, rid + 2, "get_page"; view_id=vid, row_start=10_000, row_count=5, columns=Any[0])
+            work10(a)
+            @test length(job.waiting) == 1 && isempty(replies10(c, rid + 2))
+            gate, job
+        end
+        @testset "a page that waits for the first screen" begin
+            gate, _ = waiting10(a, c, 1000)              # cancelled while it waits
+            send10(a, c, 1003, "cancel"; id=1002)
+            work10(a)
+            @test replies10(c, 1002) == ["CANCELLED"]
+            notify(gate)
+            @test replied10(c, 1001)
+            work10(a)
+            @test replies10(c, 1001) == ["OK"] && replies10(c, 1002) == ["CANCELLED"]
+            gate, _ = waiting10(a, c, 1010)              # cancelled after the job gave it to the worker
+            notify(gate)
+            @test replied10(c, 1011)
+            send10(a, c, 1013, "cancel"; id=1012)
+            work10(a)
+            @test replies10(c, 1012) == ["CANCELLED"]
+            gate, _ = waiting10(a, c, 1020)              # the sort is cancelled, the page is not
+            send10(a, c, 1023, "cancel"; id=1021)
+            notify(gate)
+            @test replied10(c, 1021)
+            work10(a)
+            @test replies10(c, 1021) == ["CANCELLED"] && replies10(c, 1022) == ["OK"]
+        end
+        @testset "the connection closes, and the new one uses the same IDs" begin
+            gate, job = waiting10(a, c, 2000)
+            c2 = connect10(a)
+            work10(a)
+            @test job.cancelled[]
+            notify(gate)
+            @test timedwait(() -> job.done[], 30.0; pollint=0.001) === :ok
+            work10(a)
+            @test isempty(replies10(c, 2001)) && isempty(replies10(c, 2002)) && isempty(c2.frames)
+            # a profile belongs to no view job: the end of the connection stops it also
+            s.busy = () -> false
+            vid = open10(a, c2, 1, :t)
+            gate = Base.Event()
+            s.busy = () -> (wait(gate); false)
+            send10(a, c2, 2, "column_profile"; view_id=vid, col=0, kind="range")
+            work10(a)
+            old = jobof(s, 2)
+            c3 = connect10(a)
+            work10(a)
+            @test old.cancelled[]
+            vid = open10(a, c3, 1, :t)
+            send10(a, c3, 2, "column_profile"; view_id=vid, col=0, kind="range")
+            work10(a)
+            new = lock(() -> s.inflight[2], s.ilock)
+            VA.finish!(old)                               # its end does not remove the new job with the same ID
+            @test jobof(s, 2) === new
+            send10(a, c3, 3, "cancel"; id=2)
+            @test new.cancelled[]
+            # a late reply of the old connection does not remove a cancel of the new one
+            VA.request_ctx(a, c2, 2).reply(; result=1)
+            @test VA.is_cancelled(a, 2)
+            notify(gate)
+            @test replied10(c3, 2) && replies10(c3, 2) == ["CANCELLED"]
+            work10(a)
+            @test isempty(replies10(c2, 2))
+            @test timedwait(() -> isempty(s.inflight), 30.0; pollint=0.001) === :ok
         end
     end
 

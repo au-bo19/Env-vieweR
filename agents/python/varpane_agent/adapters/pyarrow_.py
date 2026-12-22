@@ -8,7 +8,7 @@ from __future__ import annotations
 from typing import Any, Dict, Optional
 
 from . import Adapter, DictVersions, Source
-from ._common import arrow_column_info, column_summary, object_text, shape_summary, to_array, write_arrow
+from ._common import arrow_column_info, column_summary, shape_summary, take_arrow, to_array, value_text, write_arrow
 
 
 class ArrowSource(Source):
@@ -35,7 +35,7 @@ class ArrowSource(Source):
         write_arrow(w, col, to_array(self._col(obj, col).slice(start, count)), dicts_known, self.versions)
 
     def write_rows(self, obj: Any, w: Any, col: int, rows: Any, dicts_known: Dict[str, Any]) -> None:
-        write_arrow(w, col, to_array(self._col(obj, col).take(rows)), dicts_known, self.versions)
+        write_arrow(w, col, to_array(take_arrow(self._col(obj, col), rows)), dicts_known, self.versions)
 
     def engine_column(self, obj: Any, col: int) -> Any:
         from ..engine import columns as ec
@@ -46,9 +46,7 @@ class ArrowSource(Source):
 
     def cell_text(self, obj: Any, row: int, col: int) -> Optional[str]:
         v = to_array(self._col(obj, col).slice(row, 1))[0].as_py()
-        if v is None:
-            return None
-        return v if type(v) is str else object_text(v)
+        return None if v is None else value_text(self.columns[col], v)
 
 
 class TableAdapter(Adapter):

@@ -300,6 +300,7 @@ for (const keys of [[K(10), K(1, true)], [K(5, false, false), K(7, true), K(10)]
 const FILTERS: [string, Filter[], SearchSpec?][] = [
   ['range on floats (NaN never, missing included)', [{ col: 1, op: 'range', min: -2.5, max: 3.14159, include_missing: true }]],
   ['range on floats to infinity', [{ col: 1, op: 'range', min: 20, max: 'Infinity' }]],
+  ['range on floats without bounds (NaN never)', [{ col: 1, op: 'range' }]],
   ['range on int64 beyond 2^53, as decimal strings', [{ col: 2, op: 'range', min: '9007199254740993', max: '9223372036854775806' }]],
   ['range on a nullable int32', [{ col: 3, op: 'range', max: -50 }]],
   ['range on dates (days)', [{ col: 8, op: 'range', min: 12000, max: 14000 }]],

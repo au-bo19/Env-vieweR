@@ -28,6 +28,82 @@ def error_code(frame):
     return frame.header.get("error", {}).get("code")
 
 
+class QualifiedTypeNames(unittest.TestCase):
+    """The agent knows library types by `module.QualName`. A new version of Python or of a library can move a type to a
+    private module (pathlib._local in Python 3.13): a real object of each entry shows such a change."""
+
+    def test_the_value_types(self):
+        import datetime
+        import decimal
+        import fractions
+        import functools
+        import pathlib
+        import uuid
+        from varpane_agent import classify
+        from varpane_agent.summary import summarize
+
+        class MyPath(type(pathlib.Path())):
+            pass
+
+        here = pathlib.Path("a", "b")
+        cases = [
+            ("datetime.datetime", "datetime", datetime.datetime(2026, 1, 2, 3, 4), "2026-01-02 03:04:00"),
+            ("datetime.date", "date", datetime.date(2026, 1, 2), "2026-01-02"),
+            ("datetime.time", "time", datetime.time(3, 4), "03:04:00"),
+            ("datetime.timedelta", "timedelta", datetime.timedelta(1), "1 day, 0:00:00"),
+            ("decimal.Decimal", "decimal", decimal.Decimal("1.50"), "1.50"),
+            ("fractions.Fraction", "fraction", fractions.Fraction(1, 3), "1/3"),
+            ("uuid.UUID", "uuid", uuid.UUID(int=1), "00000000-0000-0000-0000-000000000001"),
+            ("functools.partial", "partial", functools.partial(int), None),
+            ("pathlib.PurePath", "path", here, str(here)),  # WindowsPath or PosixPath
+            ("pathlib.PurePath", "path", MyPath("a", "b"), str(here)),
+            ("pathlib.PurePath", "path", pathlib.PurePosixPath("a/b"), "a/b"),
+            ("pathlib.PurePath", "path", pathlib.PureWindowsPath("a/b"), "a\\b"),
+        ]
+        try:
+            import numpy
+            cases.append(("numpy.generic", "npscalar", numpy.float32(1.5), "1.5"))
+        except ImportError:
+            pass
+        for name, base, obj, text in cases:
+            with self.subTest(type=type(obj)):
+                self.assertEqual(classify.type_info(type(obj)).base, base)
+                if text is not None:
+                    self.assertEqual(summarize(obj), text)
+        tested = {c[0] for c in cases} | {"numpy.generic", "pathlib._local.PurePath"}
+        self.assertEqual(tested, set(classify._NAMED_BASES), "each entry of the table has a case here")
+
+    def test_the_lazy_types_of_the_standard_library(self):
+        import itertools
+        from varpane_agent import classify
+        made = {"count": (), "cycle": ([],), "repeat": (1,), "chain": (), "islice": ([], 1)}
+        self.assertEqual({"itertools." + n for n in made}, {n for n in classify.LAZY_NAMES if n.startswith("itertools.")})
+        for n, args in made.items():
+            tp = type(getattr(itertools, n)(*args))
+            self.assertIn(classify.qualname(tp), classify.LAZY_NAMES)
+            self.assertTrue(classify.type_info(tp).lazy)
+
+    def test_the_types_of_the_installed_libraries(self):
+        import importlib
+        from varpane_agent import classify
+        for lib, name, make in (
+                ("numpy", "adapter", lambda m: m.zeros(1)),
+                ("pandas", "adapter", lambda m: m.DataFrame({"a": [1]})), ("pandas", "adapter", lambda m: m.Series([1])),
+                ("polars", "adapter", lambda m: m.DataFrame({"a": [1]})), ("polars", "adapter", lambda m: m.Series([1])),
+                ("polars", "lazy", lambda m: m.DataFrame({"a": [1]}).lazy()),
+                ("pyarrow", "adapter", lambda m: m.table({"a": [1]})),
+                ("pyarrow", "adapter", lambda m: m.table({"a": [1]}).to_batches()[0]),
+                ("pyarrow", "adapter", lambda m: m.array([1])), ("pyarrow", "adapter", lambda m: m.chunked_array([[1]])),
+                ("duckdb", "lazy", lambda m: m.sql("select 1"))):
+            try:
+                m = importlib.import_module(lib)
+            except ImportError:
+                continue
+            obj = make(m)
+            with self.subTest(type=type(obj)):
+                self.assertEqual(classify.type_info(type(obj)).base, name)
+
+
 class AgentTest(unittest.TestCase):
     def setUp(self):
         fixture.register()
@@ -164,6 +240,87 @@ class AgentTest(unittest.TestCase):
             self.assertIsNone(ref(), "freed by reference counting alone")
         finally:
             gc.enable()
+
+    # ---- text that is not valid Unicode ------------------------------------------------------
+
+    def test_a_lone_surrogate_does_not_hide_the_other_variables(self):
+        import pathlib
+        self.ns.update(p=pathlib.PurePosixPath("x\udcff"), s="\ud800", **{"n\udcff": 1})
+        r = result(self.s.request("list_variables", {}))
+        got = {v["name"]: v["summary"] for v in r["vars"]}
+        self.assertEqual(sorted(got), ["a", "big", "n\ufffd", "p", "s"])
+        self.assertEqual((got["a"], got["p"]), ("1", "x\ufffd"))
+        r = result(self.s.request("get_value_preview", {"path": [{"name": "s"}], "max_chars": 10}))
+        self.assertEqual(r, {"text": "\ufffd", "truncated": False})
+        del self.ns["n\udcff"]
+        r = result(self.s.request("list_variables", {"since_generation": 0}))
+        self.assertEqual((r["full"], r["removed"]), (False, ["n\ufffd"]))
+
+    def test_paths_with_a_lone_surrogate(self):
+        class Obj:
+            pass
+
+        o = Obj()
+        setattr(o, "at\ud800", 1)
+        # The second key is the repaired text of the first one: the paths must not mix them up.
+        self.ns.update(d={"z": 0, "k\ud800": "first", "k\ufffd": "second"}, o=o)
+        kids = result(self.s.request("get_children", {"path": [{"name": "d"}], "offset": 1, "limit": 10}))["items"]
+        texts = [result(self.s.request("get_value_preview", {"path": k["path"], "max_chars": 10}))["text"] for k in kids]
+        self.assertEqual(texts, ["first", "second"])
+        self.assertEqual([k["path"][1] for k in kids], [{"entry": 1}, {"key": "k\ufffd"}])
+        kids = result(self.s.request("get_children", {"path": [{"name": "o"}], "offset": 0, "limit": 10}))["items"]
+        self.assertEqual(kids[0]["name"], ".at\ufffd")
+        self.assertEqual(error_code(self.s.request("get_value_preview", {"path": kids[0]["path"], "max_chars": 10})), "NOT_FOUND")
+        # An error message that repeats text of the request.
+        f = self.s.request("close_view", {"view_id": "v?"})
+        self.assertEqual(error_code(f), "NOT_FOUND")
+        self.assertEqual(self.s.count("bye"), 0)
+        self.assertFalse(self.s.closed.is_set())
+
+    # ---- state for a client that does not get the result -------------------------------------
+
+    def after(self, method, then):
+        """The next `method` request runs then(result) after its handler."""
+        name = "m_" + method
+        orig = getattr(self.service, name)
+
+        def handler(p):
+            delattr(self.service, name)  # one time
+            out = orig(p)
+            then(out)
+            return out
+
+        setattr(self.service, name, handler)
+
+    def test_a_view_that_the_client_does_not_know_is_removed(self):
+        def user_code_starts(out):
+            self.busy = True
+
+        def cancel_comes(out):
+            self.agent.cancelled.add(self.s.next_id - 1)
+
+        def cannot_encode(out):
+            out[0]["columns"] = {1, 2}
+
+        for then, code in ((user_code_starts, "BUSY"), (cancel_comes, "CANCELLED"), (cannot_encode, "INTERNAL")):
+            with self.subTest(code=code):
+                self.after("open_view", then)
+                self.assertEqual(error_code(self.s.request("open_view", {"path": [{"name": "big"}]})), code)
+                self.busy = False
+                result(self.s.request("list_variables", {}))  # the worker completed the request before
+                self.assertEqual(self.service.views.views, {})
+        vid = result(self.s.request("open_view", {"path": [{"name": "big"}]}))["view_id"]
+        self.assertEqual(list(self.service.views.views), [vid])
+
+    def test_changes_in_a_discarded_list_come_with_the_next_one(self):
+        g = result(self.s.request("list_variables", {}))["generation"]
+        self.ns["a"] = 2
+        del self.ns["big"]
+        self.after("list_variables", lambda out: setattr(self, "busy", True))
+        self.assertEqual(error_code(self.s.request("list_variables", {"since_generation": g})), "BUSY")
+        self.busy = False
+        r = result(self.s.request("list_variables", {"since_generation": g}))
+        self.assertEqual(([v["name"] for v in r["vars"]], r["removed"]), (["a"], ["big"]))
 
     def test_malformed_requests(self):
         bad = [

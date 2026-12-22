@@ -6,7 +6,7 @@ import { encodeFrame, FrameDecoder } from '../../protocol/framing.ts';
 import type { ColumnInfo, PageHeader } from '../../protocol/types.ts';
 import {
   CellFormatter, K_MISSING, K_NAN, K_NUM, K_TEXT, K_TIME, civilFromDays, daysFromCivil, fmtDate, fmtDatetime,
-  fmtDuration, fmtFloat, fmtTimeOfDay, sep3, splitSeconds, zoneOffsets,
+  fmtDuration, fmtFloat, fmtFloat32Full, fmtFloatFull, fmtTimeOfDay, sep3, splitSeconds, zoneOffsets,
 } from '../../webview/grid/core/format.ts';
 import { buildPage, columnInfos, standardTable } from '../../agents/mock/table.ts';
 
@@ -31,6 +31,66 @@ describe('numbers', () => {
       [Math.fround(0.1), '0.1'], [Math.fround(16777217), '16777216'],
     ];
     for (const [x, s] of cases) assert.equal(fmtFloat(x), s, String(x));
+  });
+
+  test('full floats: all digits, the shortest text for float32, special values', () => {
+    const f64: [number, string][] = [
+      [0.1 + 0.2, '0.30000000000000004'], [Math.PI, '3.141592653589793'], [1234567.891, '1234567.891'], [100, '100'],
+      [-0, '-0'], [0, '0'], [NaN, 'NaN'], [Infinity, 'Inf'], [-Infinity, '-Inf'],
+      [5e-324, '5e-324'], [Number.MAX_VALUE, '1.7976931348623157e+308'], [1e15, '1e+15'], [0.00001, '0.00001'],
+    ];
+    for (const [x, s] of f64) assert.equal(fmtFloatFull(x), s);
+    const f32: [number, string][] = [
+      [0.1, '0.1'], [16777216, '16777216'], [3.14159274, '3.1415927'], [1e-45, '1e-45'], [3.4028235e38, '3.4028235e+38'],
+      [-0, '-0'], [NaN, 'NaN'], [-Infinity, '-Inf'], [2.5, '2.5'],
+      [123456789, '123456792'], [-16777218, '-16777218'], [2 ** 49, '562949953421312'], [8388607.5, '8388607.5'],
+    ];
+    for (const [x, s] of f32) assert.equal(fmtFloat32Full(Math.fround(x)), s);
+  });
+
+  test('full floats give the same bits back, for random bit patterns', () => {
+    const NUM = /^-?\d+(\.\d+)?(e[+-]\d+)?$/; // Excel and R read this as a number
+    const view = new DataView(new ArrayBuffer(8));
+    let seed = 11;
+    const rnd = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0);
+    for (let k = 0; k < 100_000; k++) {
+      view.setUint32(0, rnd());
+      view.setUint32(4, rnd());
+      const x = view.getFloat64(0), y = view.getFloat32(0);
+      if (Number.isFinite(x)) {
+        const s = fmtFloatFull(x);
+        assert.match(s, NUM);
+        assert.ok(Object.is(Number(s), x), s);
+      }
+      if (Number.isFinite(y)) {
+        const s = fmtFloat32Full(y);
+        if (Number.isInteger(y) && Math.abs(y) < 1e15) assert.equal(s, Object.is(y, -0) ? '-0' : fmtFloat(y), 'a whole number as the grid shows it');
+        assert.match(s, NUM);
+        assert.ok(Object.is(Math.fround(Number(s)), y), s);
+      }
+    }
+  });
+
+  test('no shorter text gives the same float32 back, except for whole numbers and three powers of two', () => {
+    const view = new DataView(new ArrayBuffer(4));
+    const digits = (s: string) => s.replace(/e.*|[-.]/g, '').replace(/^0+|0+$/g, '').length;
+    const isShortest = (x: number): boolean => {
+      const n = digits(fmtFloat32Full(x));
+      if (n < 2 || (Number.isInteger(x) && x < 1e15)) return true;
+      const [m, e] = x.toExponential(20).split('e');
+      const unit = 10 ** (n - 2);
+      const lo = Math.floor(Number(m) * unit);
+      return [lo, lo + 1].every((c) => Math.fround(Number(`${c}e${Number(e) - (n - 2)}`)) !== x);
+    };
+    const longer = [];
+    for (let e = -149; e < 128; e++) if (!isShortest(2 ** e)) longer.push(e);
+    assert.deepEqual(longer, [-96, 87, 90]);
+    let seed = 5;
+    for (let k = 0; k < 20_000; k++) {
+      view.setUint32(0, (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) & 0x7fffffff);
+      const x = view.getFloat32(0);
+      if (Number.isFinite(x) && Math.log2(x) % 1 !== 0) assert.ok(isShortest(x), String(x));
+    }
   });
 
   test('64-bit integers through BigInt, beyond 2^53', () => {

@@ -239,6 +239,91 @@ end
         @test (ox["view_id"], "removed") in V.stale_views!(s)
     end
 
+    @testset "staleness of tables in containers" begin
+        key(k) = Dict{String,Any}("key" => k)
+        at(i) = Dict{String,Any}("index" => i)
+        attr(a) = Dict{String,Any}("attr" => a)
+        entry(i) = Dict{String,Any}("entry" => i)
+        idle(s) = (s.generation += 1; V.stale_views!(s))
+        keep_table(ns) = Ref{Any}(ns[:d]["train"])  # in a function: a testset body keeps its temporary values alive
+        with_table() = Dict{Symbol,Any}(:d => Dict{String,Any}("train" => [1.0, 2.0]))
+        opened(s, path) = req(s, "open_view"; path)[1]["view_id"]
+        gc() = (GC.gc(); GC.gc())
+        # `put!!(ns)` puts a new table of the same shape in the place. No variable of the test holds a table.
+        places = [
+            ("dict", P("d", key("train")), ns -> (ns[:d]["train"] = [1.0, 2.0]; nothing)),
+            ("dict entry", P("k", entry(0)), ns -> (ns[:k][(1, 2)] = [1.0, 2.0]; nothing)),
+            ("vector", P("a", at(1)), ns -> (ns[:a][2] = [1.0, 2.0]; nothing)),
+            ("view of a vector", P("av", at(0)), ns -> (ns[:a][2] = [1.0, 2.0]; nothing)),
+            ("tuple", P("t", at(1)), ns -> (ns[:t] = (Ref(0), [1.0, 2.0]); nothing)),
+            ("nested", P("n", key("x"), at(0)), ns -> (ns[:n]["x"] = Any[[1.0, 2.0]]; nothing)),
+            ("field", P("o", attr("next")), ns -> (ns[:o].next = [1.0, 2.0]; nothing)),
+        ]
+        @testset "$name" for (name, path, put) in places
+            a = Any[Ref(0), Ref(0)]
+            ns = Dict{Symbol,Any}(:d => Dict{String,Any}(), :k => Dict{Any,Any}(), :a => a, :av => view(a, 2:2),
+                :n => Dict{String,Any}(), :o => Node())
+            s = V.Service(ns)
+            put(ns)
+            vid = opened(s, path)
+            @test !s.views.views[vid].derived && isempty(idle(s))
+            put(ns)
+            @test idle(s) == [(vid, "data_changed")]
+            @test page(s, vid, 0, 2, [0])[2][0] == [1.0, 2.0]   # the old table is alive until a collection
+            gc()
+            @test V.view_obj(s.views.views[vid]) === nothing    # the view does not keep it alive
+            @test isempty(idle(s))                              # one event for one change
+            @test proto_code(() -> page(s, vid, 0, 1, [0])) == "STALE"
+            opened(s, path)
+            @test isempty(idle(s)) && isempty(idle(s))          # no loop after a Reopen
+            # freed before the check
+            put(ns)
+            gc()
+            @test [r for (_, r) in idle(s)] == ["data_changed"]
+        end
+        @testset "removed: $name" for (name, change) in (("deleted", ns -> delete!(ns[:d], "train")), ("not a table", ns -> ns[:d]["train"] = 5),
+                ("nothing", ns -> ns[:d]["train"] = nothing), ("the container is gone", ns -> delete!(ns, :d))), alive in (true, false)
+            ns = with_table()
+            s = V.Service(ns)
+            vid = opened(s, P("d", key("train")))
+            keep = alive ? keep_table(ns) : nothing
+            (() -> (change(ns); nothing))()
+            gc()
+            @test idle(s) == [(vid, "removed")]
+            @test proto_code(() -> page(s, vid, 0, 1, [0])) == (alive ? nothing : "STALE")
+            @test alive == (keep !== nothing)
+        end
+        @testset "no false events" begin
+            t = [1.0, 2.0]
+            nt = (a=[1, 2], b=["x", "y"])
+            ns = Dict{Symbol,Any}(:d => Dict{Any,Any}("t" => t, "nt" => nt), :k => Dict{Any,Any}((1, 1) => [0.0], (1, 2) => t, (1, 3) => [3.0]))
+            s = V.Service(ns)
+            opened(s, P("d", key("t")))
+            opened(s, P("d", key("nt")))                       # immutable: the view compares its content (===)
+            col = opened(s, P("d", key("nt"), entry(0)))
+            @test s.views.views[col].derived
+            pos = findfirst(==((1, 2)), collect(keys(ns[:k]))) - 1
+            moved = opened(s, P("k", entry(pos)))
+            @test isempty(idle(s))
+            ns[:d] = Dict{Any,Any}("t" => t, "nt" => (a=nt.a, b=nt.b), "z" => 1)   # a new container, the same tables
+            for k in collect(keys(ns[:k]))                     # its position changes, the table does not
+                k == (1, 2) || delete!(ns[:k], k)
+            end
+            ns[:k][(1, 0)] = [0.0]
+            @test isempty(idle(s))
+            v = s.views.views[moved]
+            @test V.check_view!(v, _ -> throw(V.ProtoError("TOO_SLOW", "slow", nothing)), 9) === nothing && v.stale === nothing
+            push!(t, 3.0)
+            @test ("v1", "shape_changed") in idle(s)
+        end
+        @testset "only values that a container holds are not derived" begin
+            for (x, held) in ((Any[1], true), (view(Any[1], 1:1), true), (permutedims(Any[1 2]), true), (PermutedDimsArray(Any[1 2], (2, 1)), true),
+                    (Dict(1 => 2), true), (Set([1]), true), ((1,), true), (Point(1, 2), true), ([1.0], false), (1:3, false), (transpose(Any[1 2]), false), ((a=[1],), false))
+                @test V.holds_children(typeof(x), V.classify(typeof(x))) == held
+            end
+        end
+    end
+
     @testset "unknown methods and later features" begin
         s = V.Service(Dict{Symbol,Any}())
         @test proto_code(() -> req(s, "frobnicate")) == "UNSUPPORTED"

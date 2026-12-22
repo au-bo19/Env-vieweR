@@ -6,7 +6,7 @@
  */
 import * as vscode from 'vscode';
 import type { Logger } from '../log.ts';
-import type { SessionRegistry } from '../sessions/registry.ts';
+import { movedLink, type SessionRegistry } from '../sessions/registry.ts';
 import type { LinkState } from '../sessions/links.ts';
 import { JupyterBridge, type BridgeDeps, type BridgeDoc } from './bridge.ts';
 import { JUPYTER_EXTENSION_ID, type JupyterExports } from './jupyterApi.ts';
@@ -64,11 +64,16 @@ export class JupyterBridgeVscode {
       vscode.workspace.onDidCloseNotebookDocument((nb) => {
         if (NOTEBOOK_TYPES.has(nb.notebookType)) this.bridge.forget(nb.uri.toString());
       }),
+      // A renamed folder gives one event with the URIs of the folder. Saving an untitled notebook gives no rename
+      // event: VS Code closes the untitled document, and the Jupyter extension then stops its kernel.
       vscode.workspace.onDidRenameFiles((e) => {
         for (const f of e.files) {
           const oldId = f.oldUri.toString();
           const newId = f.newUri.toString();
-          this.bridge.rename(oldId, { uri: f.newUri, linkId: newId });
+          for (const id of this.bridge.linkIds()) {
+            const to = movedLink(id, oldId, newId);
+            if (to) this.bridge.rename(id, { uri: vscode.Uri.parse(to, true), linkId: to });
+          }
           o.registry.relink(oldId, newId);
         }
       }),

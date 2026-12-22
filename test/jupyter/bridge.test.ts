@@ -248,6 +248,58 @@ describe('Jupyter bridge', () => {
   });
 });
 
+describe('Jupyter bridge: the kernel process changes while an injection runs', () => {
+  /** A bridge whose first injection waits for `open`. */
+  function waiting() {
+    const s = setup();
+    const k = new FakeKernel();
+    let open!: () => void;
+    k.behaviour = 'gate';
+    k.gate = new Promise((r) => (open = r));
+    s.kernels.set(NB, k);
+    const first = s.bridge.ensureAgent(doc(NB), 'cell');
+    return { ...s, k, first, open };
+  }
+
+  test('a restart: the old injection does not count, before or after the kernel is stable', async () => {
+    for (const late of [false, true]) {
+      const { bridge, k, first, open } = waiting();
+      await until(() => k.executed.length === 1, 1000, 'the first injection');
+      k.behaviour = 'ok';
+      k.setStatus('restarting');
+      if (!late) open(); // executeCode ends without an error
+      k.setStatus('idle');
+      await until(() => k.executed.length === 2, RESTART_IDLE_MS + 700, `the injection into the new process (late: ${late})`);
+      open();
+      assert.equal(await first, false);
+      assert.equal(bridge.status(NB)?.injected, true);
+      bridge.onCellExecuted(doc(NB));
+      await sleep(10);
+      assert.equal(k.executed.length, 2, 'one injection for each process');
+      bridge.dispose();
+    }
+  });
+
+  test('the document closes before getKernel replies: no injection, and no listener stays', async () => {
+    const { bridge, k, first } = waiting();
+    bridge.forget(NB);
+    assert.equal(await first, false);
+    assert.equal(k.executed.length + k.listenerCount, 0);
+  });
+
+  test('two cells in quick succession inject one time, also when the second waits longer for the kernel', async () => {
+    const { bridge, kernels } = setup();
+    const k = new FakeKernel();
+    kernels.set(NB, k);
+    const a = bridge.ensureAgent(doc(NB), 'cell');
+    await Promise.resolve();
+    const b = bridge.ensureAgent(doc(NB), 'cell');
+    await Promise.all([a, b]);
+    assert.equal(k.executed.length, 1);
+    bridge.dispose();
+  });
+});
+
 describe('snippets', () => {
   test('carry no token; the link is a literal; $ cannot interpolate in Julia', () => {
     const link = 'file:///c%3A/a$b/"q\\.ipynb';

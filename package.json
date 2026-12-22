@@ -147,7 +147,8 @@
         "envViewer.nativeRepl.injectProcessEnv": {
           "type": "boolean",
           "default": true,
-          "markdownDescription": "Also set the `VARPANE_*` variables and the Python startup shim in the extension host's own environment, so the Python extension's Native REPL (which inherits it) loads the Env vieweR agent automatically. This also reaches other Python processes the extension host starts, where the shim stays inactive. When off, use Attach in the Native REPL. Takes effect after a window reload."
+          "scope": "application",
+          "markdownDescription": "Also set the `VARPANE_*` variables and the Python startup shim in the extension host's own environment, so the Python extension's Native REPL (which inherits it) loads the Env vieweR agent automatically. This also reaches other Python processes the extension host starts, where the shim stays inactive. When off, use Attach in the Native REPL. Takes effect after a window reload. This setting applies only from your user settings, also in remote windows. A project cannot change it."
         },
         "envViewer.busyTimeoutMs": {
           "type": "number",

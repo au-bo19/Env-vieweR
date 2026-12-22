@@ -20,8 +20,8 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from .. import config
 from . import Adapter, DictVersions, Source, column_info
 from ._common import (SizeCache, arrow_column_info, column_summary, fmt, np_mod, numpy_column_info,
-                      object_text, pa_mod, shape_summary, to_array, tz_name, write_arrow, write_numpy,
-                      write_objects)
+                      object_text, pa_mod, shape_summary, take_arrow, to_array, tz_name, value_text,
+                      write_arrow, write_numpy, write_objects)
 
 _sizes = SizeCache()
 
@@ -86,7 +86,7 @@ def column_meta(name: Any, ea: Any, role: Optional[str] = None) -> Dict[str, Any
             return column_info(name, "string" if _first_values_are_str(ea) else "object", tn, True, **extra)
         ci = numpy_column_info(name, dtype, **extra)
         ci["type_name"] = tn
-        ci["nullable"] = dtype.kind in "fMmO"
+        ci["nullable"] = dtype.kind in "fMmO" or isinstance(ea, _LevelEA)
         return ci
     if k == "datetimetz":
         return column_info(name, "datetime", tn, True, unit=getattr(dtype, "unit", "ns"), tz=tz_name(dtype.tz), **extra)
@@ -113,9 +113,9 @@ def column_meta(name: Any, ea: Any, role: Optional[str] = None) -> Dict[str, Any
 def write_ea(w: Any, col: int, ea: Any, a: int, n: int, dicts_known: Dict[str, Any], versions: DictVersions, unit: Optional[str]) -> None:
     """The rows [a, a + n) of one ExtensionArray (or ndarray)."""
     np = np_mod()
-    dtype = unwrap(ea.dtype)
-    k = _kind(dtype)
     piece = ea[a:a + n]
+    dtype = unwrap(piece.dtype)  # a numeric level of a MultiIndex gives a masked array
+    k = _kind(dtype)
     if k == "numpy":
         vals = piece if isinstance(piece, np.ndarray) else piece.to_numpy()
         write_numpy(w, col, np.ascontiguousarray(vals), None, unit)
@@ -154,7 +154,13 @@ def take_ea(ea: Any, rows: Any) -> Any:
     np = np_mod()
     if isinstance(ea, np.ndarray):
         return ea[rows]
-    return ea.take(np.asarray(rows, dtype=np.intp))
+    try:
+        return ea.take(np.asarray(rows, dtype=np.intp))
+    except NotImplementedError:  # pyarrow.ArrowNotImplementedError
+        arr = getattr(ea, "_pa_array", None)
+        if arr is None:
+            raise
+        return type(ea)(take_arrow(arr, rows))
 
 
 def engine_column(info: Dict[str, Any], ea: Any) -> Any:
@@ -163,6 +169,8 @@ def engine_column(info: Dict[str, Any], ea: Any) -> Any:
     np = np_mod()
     if np is None:
         raise ec.unsortable(info)
+    if isinstance(ea, _LevelEA) and ea.numeric:
+        return ec.NumpyCol(info, ea.codes, ea.values, ea.values(ea.codes[:0]).dtype, is_valid=lambda c: c >= 0)
     if isinstance(ea, (_RangeEA, _LevelEA)):
         ea = ea.full()  # index columns: calculated (a RangeIndex) or taken (a MultiIndex level)
     if not info.get("sortable"):
@@ -236,27 +244,44 @@ class _RangeEA:
 
 
 class _LevelEA:
-    """One MultiIndex level as a column: the level values taken by codes, for each page."""
+    """One MultiIndex level as a column: the level values taken by codes, for each page. The code -1 is a missing
+    value. Numbers and booleans become masked arrays (Int64), because take() would change them to floats with NaN
+    or to objects."""
 
     def __init__(self, level: Any, codes: Any) -> None:
         self.level = level
-        self.codes = codes
+        self.codes = np_mod().asarray(codes)
         self.dtype = level.dtype
+        self.numeric = isinstance(self.dtype, np_mod().dtype) and self.dtype.kind in "iufb"
+
+    def values(self, codes: Any) -> Any:
+        """The numpy values of a numeric level (the value of a missing row has no meaning)."""
+        np = np_mod()
+        level = np.asarray(self.level) if len(self.level) else np.zeros(1, self.dtype)
+        return level[np.maximum(codes, 0)]
+
+    def _take(self, codes: Any) -> Any:
+        if not self.numeric:
+            return self.level.array.take(codes, allow_fill=True)
+        a = pd_mod().arrays
+        kind = self.dtype.kind
+        cls = a.BooleanArray if kind == "b" else a.FloatingArray if kind == "f" else a.IntegerArray
+        return cls(self.values(codes), codes < 0)
 
     def __getitem__(self, s: Any) -> Any:
         if isinstance(s, slice):
-            return self.level.array.take(self.codes[s], allow_fill=True)
+            return self._take(self.codes[s])
         c = int(self.codes[s])
         return None if c < 0 else self.level[c]
 
     def take(self, rows: Any) -> Any:
-        return self.level.array.take(np_mod().asarray(self.codes)[rows], allow_fill=True)
+        return self._take(self.codes[rows])
 
     def __len__(self) -> int:
         return len(self.codes)
 
     def full(self) -> Any:
-        return self.level.array.take(np_mod().asarray(self.codes), allow_fill=True)
+        return self._take(self.codes)
 
 
 def index_columns(idx: Any) -> List[Tuple[str, Callable[[Any], Any]]]:
@@ -317,7 +342,7 @@ class PandasSource(Source):
         return engine_column(self.columns[col], self.getters[col](obj))
 
     def cell_text(self, obj: Any, row: int, col: int) -> Optional[str]:
-        return cell_of(self.getters[col](obj), row)
+        return value_text(self.columns[col], self.getters[col](obj)[row])
 
 
 def _frame_size(df: Any) -> Tuple[int, bool]:

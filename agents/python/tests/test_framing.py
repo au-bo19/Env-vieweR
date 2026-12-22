@@ -65,6 +65,15 @@ class EncodeConformance(unittest.TestCase):
         frames, _ = run(encode_frame({"a": 1}, [b"\x01\x02", memoryview(b"\x03")]), 0, 1 << 20)
         self.assertEqual(bytes(frames[0].payload), b"\x01\x02\x03")
 
+    def test_lone_surrogates_become_a_replacement_character(self):
+        # Before, one such string made the encoding of the whole frame fail.
+        header = {"a": "x\udcff", "b": ["\ud800y", {"c\ud800": 1}], "pair": "\ud83d\ude00", "ok": "é漢😀\\"}
+        data = encode_frame(header, b"\x01")
+        frames, error = run(data, 0, 1 << 20)
+        self.assertIsNone(error)
+        self.assertEqual(frames[0].header, {"a": "x\ufffd", "b": ["\ufffdy", {"c\ufffd": 1}], "pair": "😀", "ok": "é漢😀\\"})
+        self.assertEqual(bytes(frames[0].payload), b"\x01")
+
     def test_nan_is_refused(self):
         with self.assertRaises(ValueError):
             encode_frame({"x": float("nan")})

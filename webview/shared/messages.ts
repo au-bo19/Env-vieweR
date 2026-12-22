@@ -127,7 +127,8 @@ export interface SessionMsg { kind: 'session'; epoch: number; state: GridSession
 
 /**
  * The agent sent view_stale: the status bar shows "Data changed · Reopen" (or "Variable removed").
- * - data_changed: the name now holds a different object. Pages still come from the old object.
+ * - data_changed: the name or the entry of a container now holds a different object. Pages come from the old
+ *   object while it is alive, then they fail with STALE.
  * - shape_changed: the same object, with new rows or columns. Pages fail with STALE.
  * - removed: the object is gone. Pages fail with STALE.
  * - restarted: the session restarted (a kernel restart: the same notebook, a new process). The

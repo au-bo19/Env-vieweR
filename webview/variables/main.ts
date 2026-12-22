@@ -10,9 +10,9 @@
  * the first result goes back, Enter shows that session and the variable, and Escape clears the field.
  * Ctrl+F puts the focus on the field.
  */
-import type { Path, VarInfo } from '../../protocol/types.ts';
+import type { VarInfo } from '../../protocol/types.ts';
 import type { FromPane, PaneSessionState, PaneSnapshot, SearchHit, SessionSummary, ToPane } from '../shared/varsMessages.ts';
-import { CHILDREN_NO_ANSWER, errorText } from '../shared/errorText.ts';
+import { ChildLoader } from './childLoader.ts';
 import { columnLayout, formatAgo, formatSize, groupOf, pathKey, VarTree, type ColumnLayout, type GroupId, type Row } from './rows.ts';
 
 type Unstamped = FromPane extends infer T ? (T extends unknown ? Omit<T, 'epoch'> : never) : never;
@@ -45,8 +45,6 @@ let current: string | null = null;
 let selected: string | null = saved?.selected ?? null;
 let widths: [number, number, number] = saved?.widths ?? [150, 110, 70];
 let pendingRestore: Saved | null = saved;
-let nextReq = 1;
-const pending = new Map<number, { key: string; offset: number; at: number }>();
 let lastRenderMs = 0;
 let lastUpdatedRows = 0;
 /** The row elements that the draw for the last `vars` message wrote again. */
@@ -272,8 +270,9 @@ function rowAt(target: EventTarget | null): Row | undefined {
 function toggle(row: Row): void {
   if (row.type === 'group') {
     tree.toggleGroup(row.group!);
+    loader.pump(); // expanded nodes in the group can be old
   } else if (row.type === 'var' && row.info!.has_children) {
-    if (tree.toggle(row.key)) fetchChildren(row.key, row.info!.path, 0);
+    if (tree.toggle(row.key)) loader.expand(row.key);
   }
   persist();
   scheduleRender();
@@ -360,6 +359,7 @@ function setSearchMode(): void {
     hitsTotal = 0;
     hitIndex = -1;
     hitsEl.textContent = '';
+    loader.pump(); // the tree shows again
   }
   scheduleRender();
 }
@@ -489,7 +489,10 @@ function tryReveal(): boolean {
   if (!info) return false;
   pendingReveal = null;
   const g = groupOf(info);
-  if (tree.collapsedGroups.has(g)) tree.toggleGroup(g);
+  if (tree.collapsedGroups.has(g)) {
+    tree.toggleGroup(g);
+    loader.pump();
+  }
   const key = pathKey(info.path);
   selected = key;
   const i = tree.rows().findIndex((x) => x.key === key);
@@ -513,71 +516,36 @@ window.addEventListener('keydown', (e) => {
 
 // ---- children ---------------------------------------------------------------------------------------
 
-const MAX_INFLIGHT = 4;
-/**
- * A children request without a reply after this time becomes an error row and frees its slot. (A check by
- * hand found that an expanded tuple kept its old children after it got a new value. Nobody could cause this
- * again, so the pane now shows the failure.)
- */
-const CHILDREN_TIMEOUT_MS = 10_000;
-const queue: { key: string; path: Path; offset: number }[] = [];
+/** Quicker replies replace the old children without a "Loading…" row, so that the rows do not flicker. */
+const LOADING_DELAY_MS = 150;
+let loadingTimer = 0;
 
-function fetchChildren(key: string, path: Path, offset: number): void {
-  queue.push({ key, path, offset });
-  pump();
-}
-
-function pump(): void {
-  while (pending.size < MAX_INFLIGHT && queue.length && current) {
-    const q = queue.shift()!;
-    const req = nextReq++;
-    pending.set(req, { key: q.key, offset: q.offset, at: performance.now() });
-    send({ kind: 'getChildren', req, sessionId: current, path: q.path, offset: q.offset });
-    log(`getChildren ${req} ${q.key} offset ${q.offset}`, 'debug');
-  }
-}
-
-setInterval(() => {
-  const now = performance.now();
-  let expired = false;
-  for (const [req, p] of pending) {
-    if (now - p.at < CHILDREN_TIMEOUT_MS) continue;
-    pending.delete(req);
-    tree.setChildrenError(p.key, CHILDREN_NO_ANSWER);
-    log(`getChildren ${req} ${p.key}: no answer after ${CHILDREN_TIMEOUT_MS} ms`, 'warn');
-    expired = true;
-  }
-  if (expired) {
-    pump();
-    scheduleRender();
-  }
-}, 1000);
+const loader = new ChildLoader({
+  tree: () => tree,
+  shown: () => current !== null && !searching(),
+  send: (req, path, offset) => send({ kind: 'getChildren', req, sessionId: current!, path, offset }),
+  draw: scheduleRender,
+  now: () => performance.now(),
+  log,
+});
+setInterval(() => loader.expire(), 1000);
 
 function loadMore(row: Row): void {
-  const parent = row.parent!;
-  const c = tree.children.get(parent);
-  if (!c || c.loading) return;
-  tree.setChildrenLoading(parent);
-  fetchChildren(parent, JSON.parse(parent) as Path, c.items.length);
+  loader.more(row.parent!);
   scheduleRender();
 }
 
 /**
- * After a new list, the pane gets the children of the expanded nodes again (the newest request has priority).
- * The nodes below a variable that changed show as loading until their new children arrive. They never show the
- * children of the old value as current (the reply usually comes before the next frame, so nothing flickers).
+ * After each `vars` message, the pane gets the children of the expanded nodes again. When the reply takes a
+ * noticeable time, the nodes below a variable that changed show as loading. They never stay on the screen as
+ * the current children.
  */
 function refreshExpanded(changedNames: string[]): void {
-  const changed = new Set(changedNames);
-  for (const key of tree.expandedToRefresh()) {
-    const root = (JSON.parse(key) as Path)[0];
-    if (root && 'name' in root && changed.has(root.name)) tree.setChildrenLoading(key);
-    // discard an older request for the same node: its reply is about the old value
-    for (const [req, p] of pending) if (p.key === key && p.offset === 0) pending.delete(req);
-    if (queue.some((q) => q.key === key)) continue;
-    fetchChildren(key, JSON.parse(key) as Path, 0);
-  }
-  if (changed.size) log(`vars changed ${[...changed].slice(0, 5).join(', ')}: refetching ${tree.expandedToRefresh().length} expanded`, 'debug');
+  if (!loader.refresh(changedNames) || loadingTimer) return;
+  loadingTimer = window.setTimeout(() => {
+    loadingTimer = 0;
+    loader.showLoading();
+  }, LOADING_DELAY_MS);
 }
 
 // ---- header -----------------------------------------------------------------------------------------
@@ -649,8 +617,7 @@ window.addEventListener('message', (ev: MessageEvent<ToPane>) => {
         if (pendingReveal && pendingReveal.sessionId !== m.current) pendingReveal = null;
         current = m.current;
         tree = rebuildTree(tree);
-        pending.clear();
-        queue.length = 0;
+        loader.reset();
       }
       renderHeader();
       render();
@@ -683,14 +650,13 @@ window.addEventListener('message', (ev: MessageEvent<ToPane>) => {
       if (pendingRestore && pendingRestore.sessionId === current) {
         // The expanded nodes that were saved before the document reloaded.
         for (const k of pendingRestore.expanded) {
-          if (!tree.expanded.has(k) && tree.toggle(k)) fetchChildren(k, JSON.parse(k) as Path, 0);
+          if (!tree.expanded.has(k)) tree.toggle(k);
         }
         const top = pendingRestore.scrollTop;
         requestAnimationFrame(() => { list.scrollTop = top; });
         pendingRestore = null;
-      } else if (names.length) {
-        refreshExpanded(names);
       }
+      refreshExpanded(names);
       scheduleRender();
       break;
     }
@@ -704,20 +670,11 @@ window.addEventListener('message', (ev: MessageEvent<ToPane>) => {
       break;
     }
     case 'children':
-    case 'childrenError': {
-      const p = pending.get(m.req);
-      log(`${m.kind} ${m.req}${p ? ` ${p.key}` : ' (dropped: not pending)'}${m.kind === 'children' ? `, ${m.items.length} items` : ''}`, 'debug');
-      if (!p) return;
-      pending.delete(m.req);
-      if (m.kind === 'children') tree.setChildren(p.key, p.offset, m.items, m.total);
-      else {
-        const t = errorText('children', m.code, m.message);
-        tree.setChildrenError(p.key, t.text, t.logs);
-      }
-      pump();
-      scheduleRender();
+      loader.children(m.req, m.items, m.total);
       break;
-    }
+    case 'childrenError':
+      loader.error(m.req, m.code, m.message);
+      break;
     case 'probe': {
       if (m.type !== undefined) {
         // As if typed: the text of the field, then the same path as the input event (the search goes out immediately).

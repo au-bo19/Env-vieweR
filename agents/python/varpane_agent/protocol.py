@@ -25,7 +25,7 @@ Bytes = Union[bytes, bytearray, memoryview]
 
 __all__ = [
     "PROTOCOL_VERSION", "MAX_FRAME_LEN", "MAX_HANDSHAKE_FRAME_LEN", "PAYLOAD_ALIGN",
-    "FramingError", "Frame", "FrameDecoder", "encode_frame",
+    "FramingError", "Frame", "FrameDecoder", "encode_frame", "encode_text", "valid_text",
     "Connection", "ConnectionClosed", "HandshakeRejected", "make_hello", "handshake",
 ]
 
@@ -73,9 +73,24 @@ def _parse_header(raw: Bytes) -> Dict[str, Any]:
     return header
 
 
+def valid_text(s: str) -> str:
+    """The text with U+FFFD in place of each lone surrogate, as a UTF-8 decoder shows an invalid byte. Python
+    permits lone surrogates (os.fsdecode makes them), UTF-8 does not. Two surrogates that form a pair become
+    their character."""
+    return str.encode(s, "utf-16-le", "surrogatepass").decode("utf-16-le", "replace")
+
+
+def encode_text(s: str) -> bytes:
+    """Text of the session as UTF-8. The repair runs only after a failure, so normal text costs nothing more."""
+    try:
+        return str.encode(s, "utf-8")
+    except UnicodeEncodeError:
+        return valid_text(s).encode("utf-8")
+
+
 def encode_frame(header: Dict[str, Any], payload: Union[Bytes, Iterable[Bytes], None] = None) -> bytes:
     """Encodes one frame. `payload` can be one bytes-like object or more than one, which the encoder joins."""
-    body = json.dumps(header, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")
+    body = encode_text(json.dumps(header, ensure_ascii=False, separators=(",", ":"), allow_nan=False))
     if payload is None:
         parts: List[Bytes] = []
     elif isinstance(payload, (bytes, bytearray, memoryview)):

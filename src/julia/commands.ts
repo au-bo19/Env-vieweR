@@ -66,7 +66,9 @@ export class JuliaSupport {
       vscode.commands.registerCommand('envViewer.enableJulia', () => this.enable()),
       vscode.commands.registerCommand('envViewer.disableJulia', () => this.disable()),
       vscode.commands.registerCommand('envViewer.precompileJulia', () => this.precompile(true)),
-      vscode.window.onDidOpenTerminal((t) => void this.maybeOffer(t)),
+      vscode.window.onDidOpenTerminal((t) => {
+        this.maybeOffer(t).catch((e) => this.log.warn(`Julia: the offer to enable Env vieweR failed: ${(e as Error).message}`));
+      }),
     );
     // In the background, after activation: remove old caches, then precompile when Julia
     // is enabled.

@@ -31,6 +31,13 @@ function precompile_workload()
             handle(s, "get_cell", Dict{String,Any}("view_id" => o["view_id"], "row" => 0, "col" => 0, "max_bytes" => 100))
             handle(s, "close_view", Dict{String,Any}("view_id" => o["view_id"]))
         end
+        # A table in a container, and its check at the idle event: no change, a new table, no table
+        handle(s, "open_view", Dict{String,Any}("path" => Any[Dict{String,Any}("name" => "d"), Dict{String,Any}("key" => 2)]))
+        for change in (d -> nothing, d -> (d[2] = [1, 2]), d -> delete!(d, 2))
+            change(ns[:d])
+            s.generation += 1
+            stale_views!(s)
+        end
         # Sort, filter, search and profile the usual column types (3,000 rows: the first-screen path also runs.
         # Jobs run cooperatively here, because precompilation has one thread).
         n6 = 3000

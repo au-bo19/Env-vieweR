@@ -6,7 +6,10 @@ column. The functions read libraries from sys.modules and import nothing (safety
 
 from __future__ import annotations
 
+import math
+import struct
 import sys
+from bisect import bisect_right
 from typing import Any, Dict, List, Optional, Tuple
 
 from .. import config
@@ -21,6 +24,10 @@ _NUM = {
     ("f", 2): ("float32", "f32"), ("f", 4): ("float32", "f32"), ("f", 8): ("float64", "f64"),
 }
 _UNITS = ("s", "ms", "us", "ns")
+# The numpy time units in attoseconds. A year and a month of a timedelta64 have the average length that numpy uses.
+_ATTO = {"as": 1, "fs": 10 ** 3, "ps": 10 ** 6, "ns": 10 ** 9, "us": 10 ** 12, "ms": 10 ** 15, "s": 10 ** 18,
+         "m": 60 * 10 ** 18, "h": 3600 * 10 ** 18, "D": 86400 * 10 ** 18, "W": 7 * 86400 * 10 ** 18,
+         "M": 2629746 * 10 ** 18, "Y": 31556952 * 10 ** 18}
 
 
 def np_mod() -> Any:
@@ -70,20 +77,56 @@ def numpy_column_info(name: Any, dtype: Any, **extra: Any) -> Dict[str, Any]:
         return column_info(name, _NUM[(k, dtype.itemsize)][0], str(dtype), k == "f" and False, **extra)
     if k == "b":
         return column_info(name, "bool", "bool", False, **extra)
-    if k == "M":
-        unit = np_unit(dtype)
-        return column_info(name, "datetime", str(dtype), True, unit=unit, **extra)
-    if k == "m":
-        return column_info(name, "duration", str(dtype), True, unit=np_unit(dtype), **extra)
+    if k in "Mm":
+        lt, unit = np_time(dtype)
+        return column_info(name, lt, str(dtype), True, unit=unit, **extra)
     if k in "US":
         return column_info(name, "string", str(dtype), False, **extra)
     return column_info(name, "object", str(dtype), True, **extra)
 
 
-def np_unit(dtype: Any) -> str:
+def np_time(dtype: Any) -> Tuple[str, Optional[str]]:
+    """(logical type, protocol unit) for a datetime64 or timedelta64 dtype. Datetimes in days, weeks, months and
+    years are dates. Other units above a second become s, and units below ns become ns."""
+    unit = np_mod().datetime_data(dtype)[0]
+    if dtype.kind == "M" and unit in ("D", "W", "M", "Y"):
+        return "date", None
+    if unit not in _UNITS:
+        unit = "ns" if unit in ("ps", "fs", "as", "generic") else "s"
+    return ("datetime" if dtype.kind == "M" else "duration"), unit
+
+
+def is_time_view(dtype: Any, unit: str) -> bool:
+    """True when the int64 values of a datetime64 or timedelta64 dtype are already counts of `unit`."""
     np = np_mod()
-    unit = np.datetime_data(dtype)[0] if np is not None else "ns"
-    return unit if unit in _UNITS else "ns"
+    return dtype.isnative and np.datetime_data(dtype) in ((unit, 1), ("generic", 1))
+
+
+def time_ints(values: Any, unit: str) -> Any:
+    """A datetime64 or timedelta64 array as int64 counts of `unit` ("D" for dates), rounded down as in numpy. NaT
+    stays INT64_MIN. A value outside the int64 range becomes the nearest limit: astype() of numpy 1.x wraps, and
+    numpy 2.x raises OverflowError for the full array."""
+    np = np_mod()
+    dt = values.dtype
+    if is_time_view(dt, unit):
+        return values.view(np.int64)
+    src, count = np.datetime_data(dt)
+    x = values.view(dt.str[0] + "i8").astype(np.int64, copy=False)
+    nat = x == INT64_MIN
+    if dt.kind == "M" and src in ("Y", "M"):  # calendar units
+        lim = 10 ** 16 * (12 if src == "M" else 1) // count
+        x = np.clip(x, -lim, lim).view(f"M8[{count}{src}]").astype("M8[D]").view(np.int64)
+        src, count = "D", 1
+    num, den = _ATTO.get(src, 10 ** 9) * count, _ATTO[unit]
+    g = math.gcd(num, den)
+    num, den = num // g, den // g
+    lim = (2 ** 63 - 1) * den // num
+    if lim < 2 ** 63 - 1:
+        x = np.clip(x, -lim, lim)
+    x = x * num if den == 1 else x // den * num + x % den * num // den
+    if nat.any():
+        x[nat] = INT64_MIN
+    return x
 
 
 def write_numpy(w: Any, col: int, values: Any, present: Any = None, unit: Optional[str] = None) -> None:
@@ -98,15 +141,15 @@ def write_numpy(w: Any, col: int, values: Any, present: Any = None, unit: Option
     elif k == "b":
         w.bool(col, values, present)
     elif k in "Mm":
-        src_unit = np.datetime_data(dt)[0]
-        target = unit or (src_unit if src_unit in _UNITS else "ns")
-        if src_unit != target:
-            values = values.astype(f"{'M' if k == 'M' else 'm'}8[{target}]")
-        i8 = values.view(np.int64)
+        target = unit or np_time(dt)[1] or "D"
+        i8 = time_ints(values, target)
         nat = i8 == INT64_MIN
         if nat.any():
             present = ~nat if present is None else (present & ~nat)
-        w.numeric(col, "i64", i8, present)
+        if target == "D":
+            w.numeric(col, "i32", np.clip(i8, -(2 ** 31), 2 ** 31 - 1), present)
+        else:
+            w.numeric(col, "i64", i8, present)
     elif k in "US":
         w.utf8(col, [None if present is not None and not present[i] else str(values[i]) for i in range(w.n)])
     else:
@@ -141,6 +184,48 @@ def object_text(x: Any) -> str:
         except BaseException:
             return f"<{t.__name__}>"
     return summarize(x, limit=config.MAX_CELL_BYTES)
+
+
+def float_text(x: Any, single: bool) -> str:
+    """The full value of a float, the same text as a copy in the grid (fmtFloatFull and fmtFloat32Full of
+    webview/grid/core/format.ts): the shortest text that gives the same float64 back. `single`: the same float32."""
+    x = float(x)
+    if x != x:
+        return "NaN"
+    if math.isinf(x):
+        return "Inf" if x > 0 else "-Inf"
+    if x == 0:
+        return "-0" if math.copysign(1.0, x) < 0 else "0"
+    a = abs(x)
+    if single and not (a < 1e15 and a.is_integer()):
+        m, e = f"{a:.120e}".split("e")  # all the digits of a float32
+        digits = m.replace(".", "")
+        for p in range(1 if a < 2.0 ** -126 else 6, 10):
+            d = float(f"{int(digits[:p]) + (digits[p] >= '5')}e{int(e) - p + 1}")
+            if p == 9 or struct.unpack("f", struct.pack("f", d))[0] == a:
+                a = d
+                break
+    sign = "-" if x < 0 else ""
+    r = repr(a)
+    if "e" in r:
+        m, e = r.split("e")
+        exp, digits = int(e), m.replace(".", "")
+    else:
+        whole, frac = r.split(".")
+        if a < 1e15:
+            return sign + (whole if frac == "0" else r)
+        exp, digits = len(whole) - 1, (whole + frac).rstrip("0")
+    if 1e-5 <= a < 1e15:  # repr() has an exponent below 1e-4
+        return f"{sign}0.{'0' * (-exp - 1)}{digits}"
+    return f"{sign}{digits[0]}{'.' + digits[1:] if len(digits) > 1 else ''}e{exp:+d}"
+
+
+def value_text(info: Dict[str, Any], x: Any) -> Optional[str]:
+    """The text of get_cell for the value x of the column `info` (None for missing). NaN of a float column is a value."""
+    lt = info.get("logical_type")
+    if lt in ("float32", "float64") and x is not None and type(x).__name__ != "NAType":
+        return float_text(x, lt == "float32")
+    return None if is_missing(x) else object_text(x)
 
 
 def write_objects(w: Any, col: int, values: Any, present: Any = None) -> None:
@@ -213,6 +298,26 @@ def to_array(x: Any) -> Any:
             x = x.unify_dictionaries()
         return x.combine_chunks()
     return x
+
+
+def take_arrow(arr: Any, rows: Any) -> Any:
+    """The rows `rows` of an Array or a ChunkedArray (one page), in that order."""
+    pa = pa_mod()
+    try:
+        return arr.take(rows)
+    except pa.ArrowNotImplementedError:
+        pass
+    # pyarrow has no take for string_view, binary_view and run_end_encoded: join slices of one row.
+    chunks = arr.chunks if isinstance(arr, pa.ChunkedArray) else [arr]
+    starts = [0]
+    for c in chunks:
+        starts.append(starts[-1] + len(c))
+    parts = []
+    for r in rows:
+        r = int(r)
+        k = bisect_right(starts, r) - 1
+        parts.append(chunks[k].slice(r - starts[k], 1))
+    return pa.concat_arrays(parts) if parts else arr.slice(0, 0)
 
 
 def _arrow_present(arr: Any) -> Any:

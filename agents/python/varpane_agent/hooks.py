@@ -16,6 +16,7 @@ import os
 import sys
 import threading
 import time
+import types
 from typing import Any, Callable, Dict, Optional
 
 from . import config, log
@@ -159,7 +160,7 @@ class ReplHooks:
 class KernelHooks:
     """The shell events of IPython: pre_run_cell is the busy event, post_run_cell is the idle event. The two fire
     for each execution, also for failed executions, on the main thread. Used in kernels (ipykernel)
-    and for IPython in a terminal (Attach).
+    and for IPython in a terminal.
 
     IPython writes a traceback into the cell when a callback raises, so the two catch all exceptions. They
     are bound one time, so that unregister finds the same objects."""
@@ -239,14 +240,21 @@ def is_kernel_shell(shell: Any) -> bool:
 
 
 class NativeReplHooks:
-    """python_server.py (the Native REPL of the Python extension): wraps __main__.execute."""
+    """python_server.py (the Native REPL of the Python extension): wraps __main__.execute.
+
+    A thread waits for `execute`. The server can call it before the wrap (the Python extension starts the server when
+    the user runs the first code, and an import can hold the GIL for a long time). Thus nothing here depends on
+    the time of the wrap: is_hidden looks at the origin of a value, and _follow_first finds an execution that
+    started before the wrap in the frames of the main thread, and sends its events."""
 
     def __init__(self, on_idle: Callable[[], None], on_busy: Callable[[], None]) -> None:
         self.on_idle = on_idle
         self.on_busy = on_busy
         self.namespace: Optional[Dict[str, Any]] = None
-        self.hidden: Dict[str, int] = {}  # the globals of the server at the time of the wrap, by id
+        self.server: Dict[str, Any] = {}  # the globals of the server module
         self.ready = threading.Event()
+        self._lock = threading.Lock()     # the order of the events around the first call of the wrapper
+        self._called = False              # the server called the wrapper
 
     def start(self) -> None:
         threading.Thread(target=self._wait_and_wrap, name="varpane-wait", daemon=True).start()
@@ -254,25 +262,25 @@ class NativeReplHooks:
     def _wait_and_wrap(self) -> None:
         try:
             deadline = time.monotonic() + config.NATIVE_REPL_WAIT_S
-            main = None
-            while time.monotonic() < deadline:
-                main = sys.modules.get("__main__")
-                d = getattr(main, "__dict__", None) if main is not None else None
+            while True:
+                late = time.monotonic() >= deadline  # read before the check: a long wait for the GIL is not a failure
+                d = getattr(sys.modules.get("__main__"), "__dict__", None)
                 if d is not None and callable(d.get("execute")) and type(d.get("USER_GLOBALS")) is dict:
                     break
+                if late:
+                    log.warn("native repl: execute and USER_GLOBALS never appeared; not attached")
+                    return
                 time.sleep(0.01)
-            else:
-                log.warn("native repl: execute and USER_GLOBALS never appeared; not attached")
-                return
-            d = main.__dict__  # type: ignore[union-attr]
-            ug = d["USER_GLOBALS"]
-            self.hidden = {k: id(v) for k, v in list(ug.items())}
-            self.namespace = ug
+            self.server = d
+            self.namespace = d["USER_GLOBALS"]
             orig = d["execute"]
             hooks = self
 
             def execute(*args: Any, **kwargs: Any) -> Any:
                 try:
+                    if not hooks._called:
+                        with hooks._lock:  # after the events of _follow_first
+                            hooks._called = True
                     hooks.on_busy()
                 except BaseException:
                     pass
@@ -286,11 +294,48 @@ class NativeReplHooks:
 
             execute.__wrapped__ = orig  # type: ignore[attr-defined]
             d["execute"] = execute  # the server finds execute as a global at each request
-            log.info(f"native repl: wrapped __main__.execute; hidden server names {sorted(self.hidden)}")
+            log.info("native repl: wrapped __main__.execute")
             self.ready.set()
-            self.on_idle()
+            self._follow_first(getattr(orig, "__code__", None))
         except BaseException:
             log.exception("native repl: wrapping failed")
 
+    def _follow_first(self, code: Any) -> None:
+        """Sends the idle event for the first list. If `execute` (code) started before the wrap, sends its busy event,
+        and the idle event when it returns. Stops when the server calls the wrapper.
+
+        The server can also have read the old `execute` and not called it yet. Thus there are some more checks, and the last
+        one always sends an idle event, for an execution that ran between two checks."""
+        running = False
+        checks, delay = 0, 0.01
+        while checks <= 10:
+            with self._lock:
+                if self._called:
+                    return  # the wrapper sends the events from now on
+                was, running = running, _on_main_thread(code)
+                if running and not was:
+                    self.on_busy()
+                elif not running and (was or checks in (0, 10)):
+                    self.on_idle()
+            if running:
+                delay = min(delay * 1.2, 0.1)  # a long execution: check less frequently
+            else:
+                checks, delay = checks + 1, 0.01
+            time.sleep(delay)
+
     def is_hidden(self, name: str, obj: Any) -> bool:
-        return self.hidden.get(name) == id(obj)
+        """The names of the server (`input`): functions that the server module defines and holds under the same name.
+        The globals of a user function are USER_GLOBALS, thus user names always show, also an `import json` that gives the
+        same module as in the server."""
+        return (type(obj) is types.FunctionType and obj.__globals__ is self.server
+                and self.server.get(name) is obj)
+
+
+def _on_main_thread(code: Any) -> bool:
+    """True when the main thread runs a function with this code object."""
+    frame = sys._current_frames().get(threading.main_thread().ident)  # type: ignore[arg-type]
+    while frame is not None:
+        if frame.f_code is code:
+            return True
+        frame = frame.f_back
+    return False

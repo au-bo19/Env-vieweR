@@ -14,7 +14,8 @@ from .deferred import DEFERRED, ReqCtx
 from .engine import viewjobs
 from .errors import ProtoError, bad_request, brief, unsupported
 from .listing import Listing, var_info
-from .paths import children, resolve
+from .paths import children, lookup, resolve
+from .protocol import valid_text
 from .summary import is_known, summarize, user_repr
 from .views import Views
 
@@ -29,15 +30,20 @@ class Service:
         self.views = Views()
         self.generation = 0
         # The reply channel of the current request (agent.py sets it), the frame check for jobs,
-        # and the cancel functions of the requests in progress.
+        # the cancelled requests (agent.py sets it), and the cancel functions of the requests in progress.
         self.ctx = ReqCtx()
         self.busy_check: Callable[[], bool] = lambda: False
+        self.is_cancelled: Callable[[int], bool] = lambda rid: False
         self.inflight: Dict[int, Callable[[], None]] = {}
 
     def reset(self) -> None:
         """A new connection: no baseline for differences, no views."""
         self.listing.reset()
         self.views.clear()
+        # Profiles and size estimates belong to no view. The new connection can use their request IDs again.
+        jobs, self.inflight = self.inflight, {}
+        for cancel in list(jobs.values()):
+            cancel()
 
     def items(self) -> Iterable[Tuple[str, Any]]:
         ns = self.namespace()
@@ -66,6 +72,12 @@ class Service:
         since = p.get("since_generation")
         if since is not None and (type(since) is not int or since < 0):
             raise bad_request("since_generation must be a non-negative integer")
+        last = self.listing.last
+
+        def undo() -> None:  # the next difference must include the changes of this list
+            self.listing.last = last
+
+        self.ctx.undo = undo
         return self.listing.list(self.items(), self.generation, since), None
 
     def m_get_children(self, p: Dict[str, Any]) -> Tuple[Dict[str, Any], None]:
@@ -77,7 +89,12 @@ class Service:
         path = p.get("path")
         obj = self.resolve(path)
         kids, total = children(obj, off, lim)
-        items = [var_info(name, list(path) + [elem], val) for name, elem, val in kids]
+        items = []
+        for i, (name, elem, val) in enumerate(kids):
+            key = elem.get("key")
+            if type(key) is str and not key.isascii() and valid_text(key) != key:
+                elem = {"entry": off + i}  # the header cannot carry this key, so the client could not send it back
+            items.append(var_info(name, list(path) + [elem], val))
         return {"items": items, "total": total}, None
 
     def m_get_value_preview(self, p: Dict[str, Any]) -> Tuple[Dict[str, Any], None]:
@@ -102,12 +119,15 @@ class Service:
 
     def m_open_view(self, p: Dict[str, Any]) -> Tuple[Dict[str, Any], None]:
         path = p.get("path")
-        obj = self.resolve(path)
+        obj, derived = lookup(self.namespace(), path)
         ti = type_info(type(obj))
         a = ti.adapter
         if a is None or not a.info(obj).get("viewable"):
             raise unsupported(f"A {ti.type_name} cannot be shown as a table.")
-        return self.views.open(list(path), obj, a), None
+        r = self.views.open(list(path), obj, a, derived)
+        vid = r["view_id"]
+        self.ctx.undo = lambda: self.views.views.pop(vid, None)
+        return r, None
 
     def m_get_page(self, p: Dict[str, Any]) -> Any:
         v = self.views.get(p)
@@ -139,23 +159,24 @@ class Service:
             f()
             return True
         for v in list(self.views.views.values()):
-            job = v.job
-            if job is None:
-                continue
-            for entry in list(job.waiting):
-                if entry[0].rid == rid:
-                    try:
-                        job.waiting.remove(entry)
-                    except ValueError:
-                        return False
-                    entry[0].reply(error=ProtoError("CANCELLED", "Cancelled."))
-                    return True
+            with v.lock:  # against the end of the job, which takes the same list and gives its requests to the worker
+                job = v.job
+                entry = next((e for e in job.waiting if e[0].rid == rid), None) if job is not None else None
+                if entry is not None:
+                    job.waiting.remove(entry)
+            if entry is not None:
+                entry[0].reply(error=ProtoError("CANCELLED", "Cancelled."))
+                return True
         return False
 
     def _track(self, job: Any) -> None:
-        rid = self.ctx.rid
-        self.inflight[rid] = job.cancel
-        job.on_finish(lambda: self.inflight.pop(rid, None))
+        rid, inflight = self.ctx.rid, self.inflight
+        inflight[rid] = job.cancel
+        job.on_finish(lambda: inflight.pop(rid, None))
+        # A cancel that came while the handler prepared the job did not find it. The reader thread adds the ID
+        # first and then looks for the job, so one of the two sees the other.
+        if self.is_cancelled(rid):
+            job.cancel()
 
     def _view_obj(self, p: Dict[str, Any]) -> Tuple[Any, Any]:
         v = self.views.get(p)
@@ -166,8 +187,7 @@ class Service:
     def m_set_sort(self, p: Dict[str, Any]) -> Any:
         v, obj = self._view_obj(p)
         keys = viewjobs.parse_keys(v.source.columns, p.get("keys"))
-        # The job that the call started, not v.job: a job that ends immediately (TOO_SLOW) already cleared v.job.
-        self._track(viewjobs.start_sort(v, obj, keys, p.get("keys"), self.ctx, self.busy_check))
+        viewjobs.start_sort(v, obj, keys, p.get("keys"), self.ctx, self.busy_check, self._track)
         return DEFERRED
 
     def m_set_filter(self, p: Dict[str, Any]) -> Any:
@@ -175,7 +195,7 @@ class Service:
         filters, search = p.get("filters"), p.get("search")
         from .engine.filters import check_filters
         check_filters(v.source.columns, filters, search, viewjobs.check_regex(v, obj))
-        self._track(viewjobs.start_filter(v, obj, filters, search, self.ctx, self.busy_check))
+        viewjobs.start_filter(v, obj, filters, search, self.ctx, self.busy_check, self._track)
         return DEFERRED
 
     def m_column_profile(self, p: Dict[str, Any]) -> Any:
@@ -185,9 +205,6 @@ class Service:
             raise bad_request("col out of range")
         if kind not in ("range", "levels"):
             raise bad_request('kind must be "range" or "levels"')
-        hit = v.profiles.get((c, kind))
-        if hit is not None:
-            return hit, None
         viewjobs.start_profile(v, obj, c, kind, self.ctx, self.busy_check, self._track)
         return DEFERRED
 

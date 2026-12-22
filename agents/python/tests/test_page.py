@@ -62,6 +62,16 @@ class PageWriterTest(unittest.TestCase):
         self.assertEqual(cut_utf8("aé".encode(), 2), b"a")
         self.assertEqual(cut_utf8(b"abc", 3), b"abc")
 
+    def test_lone_surrogates_become_a_replacement_character(self):
+        w = PageWriter(3, use_numpy=False)
+        w.utf8(0, ["x\udcff", "é", "\ud800" * 400])
+        c = w.columns[0]
+        offs = struct.unpack("<4i", col_bytes(w, c["values"]))
+        data = col_bytes(w, c["data"])
+        self.assertEqual([data[offs[i]:offs[i + 1]].decode("utf-8") for i in range(3)], ["x\ufffd", "é", "\ufffd" * 170])
+        w.dict32(1, [0, 1, 0], 1, ["l\ud800", "b"])
+        self.assertEqual(col_bytes(w, w.columns[1]["dict"]["data"]).decode("utf-8"), "l\ufffdb")
+
     def test_dict32(self):
         w = PageWriter(4, use_numpy=False)
         w.dict32(0, [0, -1, 2, 1], 3, ["x", "yy", "zzz"])

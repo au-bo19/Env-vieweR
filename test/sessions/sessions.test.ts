@@ -2,11 +2,13 @@
 // detection and the new labels of the registry (against mock agents).
 import { after, before, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import type { Hello, VarInfo } from '../../protocol/types.ts';
+import type { EventMsg, Hello, VarInfo } from '../../protocol/types.ts';
+import type { AgentConnection } from '../../src/ipc/connection.ts';
 import { fileNameOf, sessionLabel } from '../../src/sessions/labels.ts';
 import { activeKernelSession, LinkState, linkedSession, type LinkSession } from '../../src/sessions/links.ts';
 import { SessionRegistry, type SessionChange } from '../../src/sessions/registry.ts';
 import { matchRank, searchSessions, type SearchSession } from '../../src/sessions/search.ts';
+import { Emitter } from '../../src/util/emitter.ts';
 import { spawnMock, startServer, testLogger, until, type SpawnedAgent, type TestServer } from '../support/harness.ts';
 
 const hello = (o: Partial<Hello>): Hello => ({
@@ -122,6 +124,48 @@ describe('search', () => {
     const max = times[999]!;
     testLogger.info(`search over 4 × 1,000 variables: p50 ${p50.toFixed(3)} ms, max ${max.toFixed(3)} ms`);
     assert.ok(p50 < 5, `search p50 ${p50} ms`); // the nb integration suite records the numbers
+  });
+});
+
+/** A connection whose list replies the test sends itself. */
+function fakeConn(id: string, linkId?: string) {
+  const onEvent = new Emitter<EventMsg>();
+  const lists: ((generation: number) => void)[] = [];
+  const none = () => ({ dispose() {} });
+  const conn = {
+    sessionId: id, hello: hello(linkId ? { kind: 'kernel', link_id: linkId } : {}), isClosed: true,
+    onEvent: onEvent.event, onUnresponsive: none, onResponsive: none, onClose: none,
+    request: () => new Promise((resolve) => lists.push((generation) => resolve({ result: { generation, busy: false, full: true, vars: [], removed: [] } }))),
+  } as unknown as AgentConnection;
+  return { conn, lists, idle: (generation: number) => onEvent.fire({ type: 'event', method: 'idle', params: { generation } }) };
+}
+
+describe('registry: a list and events at the same time', () => {
+  test('code that ran while a list was on its way leaves the session out of date; the pane lists it again', async () => {
+    const reg = new SessionRegistry({ logger: testLogger, graceMs: 300, autoRefresh: false });
+    const c = fakeConn('a');
+    const s = reg.add(c.conn);
+    const pane = reg.demandListing();
+    assert.equal(c.lists.length, 1);
+    pane.dispose(); // hidden: events do not start lists
+    c.idle(1);
+    c.lists[0]!(0); // the agent made this list before the code ran
+    await until(() => !reg.isListing('a'), 1000, 'the first list');
+    assert.equal(s.varsDirty, true);
+    const again = reg.demandListing();
+    assert.equal(c.lists.length, 2, 'the pane shows again: a new list');
+    c.lists[1]!(1);
+    await until(() => !reg.isListing('a'), 1000, 'the second list');
+    assert.equal(s.varsDirty, false);
+
+    // The agent made the list after the code ran: it is new.
+    again.dispose();
+    void reg.refreshVariables('a');
+    c.idle(2);
+    c.lists[2]!(2);
+    await until(() => !reg.isListing('a'), 1000, 'the third list');
+    assert.equal(s.varsDirty, false);
+    reg.dispose();
   });
 });
 

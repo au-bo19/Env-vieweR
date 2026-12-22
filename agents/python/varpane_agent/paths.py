@@ -96,7 +96,10 @@ def step(obj: Any, e: Dict[str, Any]) -> Any:
     raise not_found()
 
 
-def resolve(namespace: Dict[str, Any], path: Any) -> Any:
+def lookup(namespace: Dict[str, Any], path: Any) -> Tuple[Any, bool]:
+    """(value, derived). Containers and instances hold their entries, so a path through them gives the same object
+    at each lookup until user code replaces it. An adapter makes its children (the columns of a table) at each
+    lookup: these values are derived."""
     if type(path) is not list or not path:
         raise bad_request("path must be a non-empty array")
     if len(path) > config.PATH_MAX_DEPTH:
@@ -107,9 +110,23 @@ def resolve(namespace: Dict[str, Any], path: Any) -> Any:
     obj = dict.get(namespace, name, _MISSING)
     if obj is _MISSING:
         raise not_found()
+    derived = False
     for e in path[1:]:
+        derived = derived or type_info(type(obj)).adapter is not None
         obj = step(obj, e)
-    return obj
+    return obj, derived
+
+
+def resolve(namespace: Dict[str, Any], path: Any) -> Any:
+    return lookup(namespace, path)[0]
+
+
+def holds(container: Any, obj: Any) -> bool:
+    """True when a dict or a set holds this object, at any position."""
+    ti = type_info(type(container))
+    if ti.base == "dict":
+        return any(x is obj for x in dict.values(container))
+    return ti.base in ("set", "frozenset") and any(x is obj for x in ti.base_type.__iter__(container))  # type: ignore[union-attr]
 
 
 def _key_name(k: Any) -> str:

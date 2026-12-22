@@ -6,7 +6,7 @@ from __future__ import annotations
 from typing import Any, Dict, List, Optional, Tuple
 
 from . import Adapter, Source
-from ._common import column_summary, fmt, np_mod, numpy_column_info, object_text, write_numpy
+from ._common import column_summary, fmt, np_mod, numpy_column_info, object_text, value_text, write_numpy
 
 
 def _shape_text(shape: Tuple[int, ...]) -> str:
@@ -86,7 +86,10 @@ class NdarraySource(Source):
         if present is not None and not present[0]:
             return None
         x = rows[0]
-        return x if type(x) is str else object_text(x.item() if hasattr(x, "item") and rows.dtype.kind not in "OMm" else x)
+        kind = rows.dtype.kind
+        if kind in "Mm" and np_mod().isnat(x):
+            return None
+        return value_text(self.columns[col], x.item() if hasattr(x, "item") and kind not in "OMm" else x)
 
 
 class NdarrayAdapter(Adapter):

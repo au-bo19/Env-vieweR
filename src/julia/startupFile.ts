@@ -52,12 +52,43 @@ export function removeLine(text: string): { text: string; changed: boolean } {
   return { text: out.join(eol), changed: true };
 }
 
-/** Writes through a temporary file and a rename, so that a crash never leaves an incomplete startup.jl. */
+/** The file that `file` stands for: follows symbolic links, also when the last target does not exist (yet). */
+function linkTarget(file: string): string {
+  for (let hops = 0; ; hops++) {
+    let next: string;
+    try {
+      return fs.realpathSync(file);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'ENOENT' || hops >= 40) throw e;
+    }
+    try {
+      next = fs.readlinkSync(file);
+    } catch {
+      return file; // not a link: a new file
+    }
+    // A relative link starts at the real folder of the link.
+    file = path.resolve(fs.realpathSync(path.dirname(file)), next);
+  }
+}
+
+/**
+ * Writes through a temporary file and a rename, so that a crash never leaves an incomplete startup.jl.
+ * When startup.jl is a symbolic link (dotfiles), this replaces its target and the link stays. A link to a missing
+ * file creates that file, but not its folder.
+ */
 function writeAtomic(file: string, text: string): void {
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.varpane-${process.pid}.tmp`;
-  fs.writeFileSync(tmp, text, 'utf8');
-  fs.renameSync(tmp, file);
+  const target = linkTarget(file);
+  const mode = process.platform === 'win32' ? undefined : fs.statSync(target, { throwIfNoEntry: false })?.mode;
+  const tmp = `${target}.varpane-${process.pid}.tmp`;
+  try {
+    fs.writeFileSync(tmp, text, 'utf8');
+    if (mode !== undefined) fs.chmodSync(tmp, mode & 0o7777);
+    fs.renameSync(tmp, target);
+  } catch (e) {
+    fs.rmSync(tmp, { force: true });
+    throw e;
+  }
 }
 
 export function readStartup(file: string): string {

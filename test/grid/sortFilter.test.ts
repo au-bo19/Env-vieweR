@@ -81,6 +81,121 @@ describe('filter model', () => {
     assert.equal(parseBound(COLS[4]!, '2024-07-01 12:30:15.5'), String(BigInt(Date.UTC(2024, 6, 1, 16, 30, 15)) * 1_000_000n + 500_000_000n), 'summer time');
   });
 
+  test('impossible dates and times are incorrect text, and send no filter', () => {
+    const day = COLS[3]!, at = COLS[4]!;
+    for (const s of ['2024-02-30', '2024-02-31', '2023-02-29', '1900-02-29', '2024-04-31', '2024-13-01', '2024-00-10', '2024-01-00', '2024-01-32']) {
+      for (const info of [day, at]) for (const isMax of [false, true]) assert.throws(() => parseBound(info, s, isMax), /not a valid date/, s);
+    }
+    for (const s of ['25:99', '24:00', '24:00:00', '12:60', '12:30:60', '23:59:61.5']) {
+      for (const info of [day, at, col('u', 'datetime', { unit: 's' })]) assert.throws(() => parseBound(info, `2024-03-01 ${s}`), /not a valid time/, s);
+    }
+    for (const s of ['2024-02-29', '2000-02-29', '0000-01-01', '9999-12-31']) assert.equal(parseBound(day, s), Date.parse(`${s}T00:00:00Z`) / 86400000);
+    assert.equal(parseBound(col('u', 'datetime', { unit: 'ms' }), '2024-02-29 23:59:59.999'), String(Date.UTC(2024, 1, 29, 23, 59, 59, 999)));
+    assert.equal(parseBound(at, '2024-02-29', true), String(BigInt(Date.UTC(2024, 2, 1, 5)) * 1_000_000n - 1n));
+    const { filters, errors } = toFilters(COLS, new Map([[3, { min: '2024-02-31' }], [4, { min: '2024-03-01', max: '2024-03-01 25:99' }]]));
+    assert.deepEqual(filters, []);
+    assert.deepEqual([...errors.keys()], [3, 4]);
+  });
+
+  test('range bounds stay the same through the text of the boxes, for each column type', () => {
+    let seed = 3;
+    const rnd = (n: number) => Math.floor(((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2 ** 32) * n);
+    const view = new DataView(new ArrayBuffer(8));
+    const p = (x: number, w = 2) => String(x).padStart(w, '0');
+    const float = () => {
+      view.setUint32(0, rnd(2 ** 32));
+      view.setUint32(4, rnd(2 ** 32));
+      const x = view.getFloat64(0);
+      return Number.isFinite(x) ? String(x) : 'Inf';
+    };
+    const plain = () => `${rnd(2) ? '-' : ''}${rnd(1e9)}${rnd(2) ? '.' + p(rnd(1e9), 9) : ''}`;
+    const int = () => `${rnd(2) ? '-' : ''}${rnd(1e9)}${rnd(2) ? p(rnd(1e9), 9) : ''}`;
+    const date = () => `${p(1850 + rnd(250), 4)}-${p(1 + rnd(12))}-${p(1 + rnd(28))}`;
+    const datetime = () => date() + (rnd(3) ? ` ${p(rnd(24))}:${p(rnd(60))}${rnd(2) ? `:${p(rnd(60))}.${p(rnd(1e9), 9)}` : ''}` : '');
+    const cases: [ColumnInfo, () => string][] = [
+      ...(['float64', 'float32'] as const).flatMap((t): [ColumnInfo, () => string][] => [[col(t, t), float], [col(t, t), plain], [col(t, t), int]]),
+      ...(['int8', 'int16', 'int32', 'int64', 'uint8', 'uint16', 'uint32', 'uint64'] as const).flatMap((t): [ColumnInfo, () => string][] => [[col(t, t), int], [col(t, t), float]]),
+      ...(['duration', 'time'] as const).flatMap((t): [ColumnInfo, () => string][] => [[col(t, t, { unit: 'us' }), int], [col(t, t, { unit: 'us' }), plain]]),
+      [col('date', 'date'), date],
+      ...[undefined, 'America/New_York', 'Europe/Berlin', 'America/Havana', 'America/Sao_Paulo', 'Asia/Kolkata', 'Australia/Lord_Howe'].flatMap((tz) =>
+        (['s', 'ms', 'us', 'ns'] as const).map((unit): [ColumnInfo, () => string] => [col('at', 'datetime', tz ? { unit, tz } : { unit }), datetime])),
+    ];
+    for (const [info, text] of cases) {
+      const columns = [info];
+      for (let k = 0; k < 300; k++) {
+        const typed = { min: text(), max: text() };
+        const { filters } = toFilters(columns, new Map([[0, typed]]));
+        assert.equal(filters.length, 1, JSON.stringify(typed));
+        const sent = JSON.parse(JSON.stringify(filters)) as Filter[]; // as the agent gets them
+        const back = fromFilters(columns, sent);
+        assert.deepEqual(JSON.parse(JSON.stringify(toFilters(columns, back).filters)), sent, `${info.logical_type} ${info.unit} ${info.tz}: ${JSON.stringify([typed, back.get(0)])}`);
+      }
+    }
+  });
+
+  test('bounds that were rounded, and the end of a day on which midnight occurs two times', () => {
+    const f = (info: ColumnInfo, r: { min?: number | string; max?: number | string }) => fromFilters([info], [{ col: 0, op: 'range', ...r }]).get(0)!;
+    assert.deepEqual(f(COLS[0]!, { min: 3.141592653589793, max: 1.2345678901234567e20 }), { min: '3.141592653589793', max: '1.2345678901234567e+20' });
+    assert.equal(f(col('d', 'duration', { unit: 'ns' }), { min: 1234567890123456 }).min, '1234567890123456');
+    assert.equal(parseBound(COLS[0]!, '1e999'), 'Infinity', 'JSON would send null, which is no bound');
+    const sp = col('at', 'datetime', { unit: 's', tz: 'America/Sao_Paulo' }); // on 2018-02-18 at 00:00, the clock went back to 23:00
+    const end = parseBound(sp, '2018-02-17', true)!;
+    assert.equal(end, String(Date.UTC(2018, 1, 18, 3) / 1000 - 1));
+    assert.equal(parseBound(sp, f(sp, { max: end }).max!, true), end);
+    assert.deepEqual(rangePlaceholders(COLS[0]!, { kind: 'range', min: Math.PI, max: 'Infinity', missing: 0 }), ['3.141593', 'Infinity'], 'placeholders are not sent: rounded as the cells');
+  });
+
+  test('datetime bounds around clock changes select the rows by their wall time, compared with Intl', () => {
+    // [zone, the instant of the change, the seconds that the clock moves]
+    const changes: [string, number, number][] = [
+      ['America/New_York', Date.UTC(2024, 2, 10, 7), 3600], ['America/New_York', Date.UTC(2024, 10, 3, 6), -3600],
+      ['America/Sao_Paulo', Date.UTC(2018, 10, 4, 3), 3600], ['America/Sao_Paulo', Date.UTC(2018, 1, 18, 2), -3600], // midnight
+      ['Australia/Lord_Howe', Date.UTC(2024, 9, 5, 15, 30), 1800], ['Australia/Lord_Howe', Date.UTC(2024, 3, 6, 15), -1800],
+      ['Pacific/Auckland', Date.UTC(2024, 8, 28, 14), 3600], ['Pacific/Auckland', Date.UTC(2024, 3, 6, 14), -3600],
+      ['America/Havana', Date.UTC(2024, 10, 3, 5), -3600], // 01:00 goes back to 00:00
+      ['America/Santiago', Date.UTC(2023, 8, 3, 4), 3600], ['America/Santiago', Date.UTC(2024, 3, 7, 3), -3600], // midnight
+    ];
+    for (const [tz, changeMs, move] of changes) {
+      const info = col('at', 'datetime', { unit: 's', tz });
+      const intl = new Intl.DateTimeFormat('en-CA', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+      const wall = (sec: number) => intl.format(sec * 1000).replace(', ', ' ');
+      const x = changeMs / 1000;
+      const seconds = (s: string) => Date.parse(`${s.replace(' ', 'T')}Z`) / 1000;
+      assert.equal(seconds(wall(x)) - seconds(wall(x - 1)) - 1, move, `${tz}: the test has the correct instant`);
+      const rows: { u: number; w: string }[] = [];
+      for (let u = x - 50 * 3600; u <= x + 50 * 3600; u += 300) for (const v of [u - 1, u]) rows.push({ u: v, w: wall(v) });
+      // Wall times that occur two times: the matches have a hole, and the range contains it.
+      const twiceFrom = wall(x), twiceTo = wall(x - 1);
+      const check = (typed: string, isMax: boolean, matches: (w: string) => boolean) => {
+        const bound = Number(parseBound(info, typed, isMax));
+        const got = rows.filter((r) => (isMax ? r.u <= bound : r.u >= bound)).map((r) => r.u);
+        const want = rows.filter((r) => matches(r.w)).map((r) => r.u);
+        const what = `${tz} ${isMax ? 'max' : 'min'} ${typed}`;
+        assert.deepEqual([got[0], got.at(-1)], [want[0], want.at(-1)], what);
+        const time = typed.length === 10 ? `${typed} ${isMax ? '23:59:59' : '00:00:00'}` : typed;
+        if (move > 0 || time < twiceFrom || time > twiceTo) assert.deepEqual(got, want, what);
+        const back = fromFilters([info], [{ col: 0, op: 'range', max: String(bound), min: String(bound) }]).get(0)!;
+        assert.equal(parseBound(info, isMax ? back.max! : back.min!, isMax), String(bound), `${what}: round trip`);
+      };
+      const mid = Math.floor(seconds(wall(x)) / 1800) * 1800;
+      for (let t = mid - 26 * 3600; t <= mid + 26 * 3600; t += 450) {
+        const typed = new Date(t * 1000).toISOString().slice(0, 19).replace('T', ' ');
+        check(typed, false, (w) => w >= typed);
+        check(typed, true, (w) => w <= typed);
+      }
+      for (const k of [-1, 0, 1]) {
+        const day = new Date((mid + k * 86400) * 1000).toISOString().slice(0, 10);
+        check(day, false, (w) => w.slice(0, 10) >= day);
+        check(day, true, (w) => w.slice(0, 10) <= day);
+      }
+    }
+    // A time in a gap, to the unit of the column.
+    const ny = COLS[4]!;
+    const gap = BigInt(Date.UTC(2024, 2, 10, 7)) * 1_000_000n;
+    assert.equal(parseBound(ny, '2024-03-10 02:30'), String(gap));
+    assert.equal(parseBound(ny, '2024-03-10 02:30', true), String(gap - 1n));
+  });
+
   test('widget states to filters and back', () => {
     const st = new Map<number, ColFilter>([
       [0, { min: '1', max: '' }],

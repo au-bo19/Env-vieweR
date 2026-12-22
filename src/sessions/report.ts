@@ -25,7 +25,7 @@ function pad(s: string, n: number): string {
 }
 
 export function formatSessions(sessions: Session[], now = Date.now()): string {
-  if (sessions.length === 0) return 'No sessions connected. Start Python or Julia in a terminal opened after Env vieweR activated, or run "Env vieweR: Start Mock Agent".';
+  if (sessions.length === 0) return 'No sessions connected. Start Python or Julia in a new terminal, or run "Env vieweR: Attach to Session…" for a session that already runs.';
   const lines: string[] = [`${sessions.length} session${sessions.length === 1 ? '' : 's'}`];
   for (const s of sessions) {
     const h = s.hello;

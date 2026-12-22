@@ -248,6 +248,22 @@ same(a, b) = (a isa AbstractFloat && b isa AbstractFloat && isnan(a) && isnan(b)
         r = wait_reply(s5, "set_filter"; view_id=vid, filters=Any[], search=Dict{String,Any}("text" => string(day)))
         @test r isa Dict
         @test rows_of(s5, vid) == filter(i -> Date(d2[i, 5]) == day || d2[i, 9] == day, rorder(cols, [(6, true, true)]))
+        # clock changes at midnight: the day starts at its first instant. Skipped midnights (Sao Paulo and Havana in
+        # spring, a full day in Apia), a midnight that occurs two times (Havana in autumn), 23:00 two times (Sao Paulo)
+        for (zone, day) in (("America/Sao_Paulo", Date(2018, 11, 4)), ("America/Sao_Paulo", Date(2018, 2, 18)), ("America/Havana", Date(2018, 3, 11)),
+                ("America/Havana", Date(2018, 11, 4)), ("Pacific/Apia", Date(2011, 12, 30)), ("America/New_York", Date(2018, 11, 4)), ("UTC", Date(2018, 11, 4)))
+            # each quarter of an hour, and 1 ms before it
+            zs = [ZonedDateTime(DateTime(day) + Minute(m) - Millisecond(e), TimeZone(zone); from_utc=true) for m in -4320:15:4320 for e in (1, 0)]
+            sz = V.Service(Dict{Symbol,Any}(:z => DataFrame(z=zs)))
+            zid = req(sz, "open_view"; path=name_path("z"))[1]["view_id"]
+            for d in day-Day(2):Day(1):day+Day(2)
+                r = wait_reply(sz, "set_filter"; view_id=zid, filters=Any[], search=Dict{String,Any}("text" => string(d)))
+                want = findall(z -> Date(z) == d, zs)
+                ok = r isa Dict && r["nrows_visible"] == length(want) && rows_of(sz, zid) == want
+                ok || @info "day search mismatch" zone d r length(want)
+                @test ok
+            end
+        end
         # profiles: the level order and counts. The zoned range in UTC ms
         p = wait_reply(s5, "column_profile"; view_id=vid, col=5, kind="levels")
         @test [l["value"] for l in p["levels"]] == F.CATEGORIES

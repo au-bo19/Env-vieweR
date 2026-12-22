@@ -2,10 +2,50 @@
 
 ## Unreleased
 
-- Corrected: if you sorted a large table again before the first sort ended, the grid could stay empty until the next sort or filter.
-- Corrected: the `envViewer.*` settings had no effect, and the defaults always applied. If you changed a setting before, for example `envViewer.nativeRepl.injectProcessEnv`, your value now applies.
-- Corrected: a search for a number or a date did not find all rows if you typed the text gradually.
-- Corrected: after a filter for the value `0`, a filter for `false` (or the opposite) could show incorrect rows.
+### Changed
+
+- `envViewer.nativeRepl.injectProcessEnv` now applies only from your user settings, also in remote windows, and has the same value in all VS Code profiles. A project can no longer change it. If you turned it off in the workspace settings, in the remote settings or in a profile other than the default profile, turn it off again in your user settings.
+- The `envViewer.*` settings had no effect, and the defaults always applied. If you changed a setting before, your value now applies.
+- numpy arrays of dates in days, weeks, months or years show as dates without a time.
+- A regular expression that can need too much time is refused in a Python session without pyarrow and polars. With one of these libraries, categorical columns use the same regular expressions as string columns (no lookahead, no backreferences).
+
+### Corrected: sessions and the Variables pane
+
+- IPython in a terminal (`ipython`, `python -m IPython`) now connects automatically. Before, it needed **Attach**.
+- Native REPL: the variables of the first execution could stay hidden.
+- Python 3.13: paths showed as `<WindowsPath>` or `<PosixPath>`, not as their text.
+- Expanded objects, lists and dicts now show changes in place (for example `obj.n = 2`) after each command.
+- The list is no longer out of date when code finished while the pane was being hidden.
+- Python: one value, name or key with invalid Unicode no longer hides all variables. It shows as "�".
+- Notebooks: a renamed folder keeps the connection between its notebooks and their sessions. A kernel that restarts while Env vieweR attaches to it gets its variables again.
+- Julia: a `startup.jl` that is a symbolic link stays a link when you enable or disable Env vieweR.
+- Messages no longer name a command that exists only in development builds.
+
+### Corrected: sort, filter and search
+
+- If you sorted a large table again before the first sort ended, the grid could stay empty until the next sort or filter.
+- **Cancel**, a failed sort or filter, and **Sort anyway** no longer leave the header or the filter boxes different from the rows.
+- A search for a number or a date did not find all rows if you typed the text gradually.
+- After a filter for the value `0`, a filter for `false` (or the opposite) could show incorrect rows.
+- A filter or search after an in-place change (`df["n"] = ...`) examines all rows of the current data, and a sort uses the new values.
+- Range filters keep their exact bounds after **Reopen**, refuse impossible dates and times (2024-02-31, 25:99), and select the correct rows around clock changes.
+- Python: a range filter without bounds kept NaN rows. An infinite bound on an integer column failed. Bounds on float32 columns were rounded.
+- Julia: a number outside the range of an integer column (for example a maximum of -1 on an unsigned column) no longer finds the smallest or largest values. A search for a date finds the rows of a day whose midnight a clock change skips or repeats.
+- Python: a regular expression on a categorical or Python string column could stop the session.
+- A cancel at the start of a sort, filter or profile is no longer lost. In Python, a sort or filter no longer hangs after the worker threads were idle.
+- Julia: a filter widget shows the current range or levels after the data changed in place.
+- The filter menu no longer stays on "Loading values…", and the status bar no longer stays on "Session busy…" after the rows loaded.
+
+### Corrected: tables and memory
+
+- Copy and the full text of a cell give all digits of decimal numbers, not the 7 digits that the grid shows.
+- A table that you opened from a dict, list, vector, tuple or object shows "Data changed" when it is replaced, and its tab no longer keeps the old table in memory (an immutable Julia table stays until you close or reopen the tab).
+- A tab that you closed while the session ran code kept its memory until the session ended.
+- A running sort or filter continues when you hide and show its tab.
+- The memory check now includes all copies that a sort or filter makes: Arrow columns in chunks (for example from parquet files) in Python, and all sort columns in Julia. String columns above 2 GB now sort. Low memory no longer prevents clearing a filter.
+- Python: wrong dates or a page error for numpy dates and durations in units other than s, ms, us and ns.
+- Python: missing values in number and boolean levels of a pandas MultiIndex show as NA, and large integers stay exact.
+- Python: a table with an Arrow `string_view` column gave an error after a sort.
 
 ## 0.1.1 (preview), 2026-12-18
 

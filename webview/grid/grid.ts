@@ -13,12 +13,13 @@ import { decodePage, type DictCache } from '../../protocol/page.ts';
 import type { GridCounters, GridSessionState, GridSnapshot, InitMsg, PageMsg, SelectionPixels } from '../shared/messages.ts';
 import type { ColFilter } from './core/filterModel.ts';
 import { clickSort, sortDescription, sortMark } from './core/sortState.ts';
-import { ViewController } from './core/viewctl.ts';
+import { SessionView } from './core/sessionView.ts';
+import { ViewController, type ViewCallbacks } from './core/viewctl.ts';
 import { contrastRatio } from './core/color.ts';
 import { CellFormatter, K_MISSING, K_NAN, K_TEXT, fmtCount, isRightAligned, typicalChars } from './core/format.ts';
 import { ColumnLayout, MAX_AUTO_COL_W, MIN_COL_W } from './core/layout.ts';
 import { clamp, maxTop, thumb, posFromThumb, rowFromThumb, topToCenter, topToReveal, visibleRows, wheelPixels } from './core/scroll.ts';
-import { Selection, copyRefusal, rowChunks, toTsv, type Cell } from './core/selection.ts';
+import { Selection, addCopyRows, copyRefusal, fullCellText, rowChunks, toTsv, type Cell } from './core/selection.ts';
 import { TileData } from './core/tiledata.ts';
 import {
   GROUP_COLS, TILE_ROWS, TileCache, planFetch, tileKey, tileSpan, type TileGrid, type Viewport,
@@ -130,7 +131,7 @@ export class Grid {
   private rownumW = 60;
   private th: Theme;
   readonly sel = new Selection();
-  session: GridSessionState = 'idle';
+  private readonly sessionView = new SessionView();
   /** The session restarted. The tab waits for Reopen. */
   restarted = false;
 
@@ -165,6 +166,8 @@ export class Grid {
   onViewState: (() => void) | undefined;
   /** A filter request failed with BAD_REQUEST (filters.ts marks the widget). */
   onFilterError: ((message: string, filters: import('../../protocol/types.ts').Filter[]) => void) | undefined;
+  /** The user cancelled a filter (filters.ts puts the widgets back to the filters of the view). */
+  onFilterReverted: ViewCallbacks['onFilterReverted'];
   /** Ctrl+F and Ctrl+Shift+F in the grid. */
   onFind: (() => void) | undefined;
   onToggleFilters: (() => void) | undefined;
@@ -230,7 +233,7 @@ export class Grid {
     this.viewVersion = m.applied.version;
     this.capabilities = m.capabilities;
     this.columns = m.columns;
-    this.session = m.session;
+    this.sessionView.report(m.session);
     this.grid = { nrows: this.nrows, ncols: m.columns.length };
     this.ctl = new ViewController(this.rpc, {
       onResult: (r) => {
@@ -249,6 +252,7 @@ export class Grid {
         this.onViewState?.();
       },
       onFilterError: (msg, filters) => this.onFilterError?.(msg, filters),
+      onFilterReverted: (filters, search) => this.onFilterReverted?.(filters, search),
     }, m.applied, m.nrows);
     this.rightAlign = Uint8Array.from(m.columns, (c) => (isRightAligned(c) ? 1 : 0));
     this.layout = new ColumnLayout(this.initialWidths());
@@ -284,9 +288,13 @@ export class Grid {
     this.updateStatus();
   }
 
+  /** The session state that the grid shows. */
+  get session(): GridSessionState {
+    return this.sessionView.state;
+  }
+
   setSession(state: GridSessionState): void {
-    if (this.session === state || this.session === 'disconnected') return;
-    this.session = state;
+    if (!this.sessionView.report(state)) return;
     if (state === 'idle') this.unblockBusy();
     if (state === 'disconnected') {
       for (const req of this.inflight.values()) this.rpc.cancel(req);
@@ -364,6 +372,7 @@ export class Grid {
   }
 
   private viewResult(res: ViewChangeResult): void {
+    this.pageAnswered(); // a sort or filter result is also an answer (with no visible rows, no page comes after it)
     if (res.view_version > this.viewVersion) {
       this.viewVersion = res.view_version;
       this.dropTiles();
@@ -619,6 +628,8 @@ export class Grid {
       }
     }
     for (const k of plan.request) this.requestTile(k);
+    // The refused pages scrolled away and all other pages are there: no page waits for the session now.
+    if (this.inflight.size === 0 && !this.busyRetry) this.pageAnswered();
     this.protect = new Set(plan.visible);
   }
 
@@ -638,6 +649,7 @@ export class Grid {
     this.counters.pagesRequested++;
     promise.then((m) => {
       if (this.inflight.get(key) === req) this.inflight.delete(key);
+      this.pageAnswered();
       this.onTile(key, span.cols, m);
     }, (e: RpcError) => {
       if (this.inflight.get(key) === req) this.inflight.delete(key);
@@ -682,7 +694,13 @@ export class Grid {
     this.invalidate();
   }
 
+  /** The agent answers again: remove a "busy" that came only from a refused page. */
+  private pageAnswered(): void {
+    if (this.sessionView.pageAnswered()) this.updateStatus();
+  }
+
   private onTileError(key: number, e: RpcError): void {
+    if (e.code !== 'BUSY' && e.code !== 'CANCELLED' && e.code !== 'DISCONNECTED') this.pageAnswered();
     switch (e.code) {
       case 'CANCELLED':
         return;
@@ -698,10 +716,7 @@ export class Grid {
       case 'BUSY':
         // Agents like the Python agent refuse requests while user code runs: try again when idle, or after one second.
         this.blocked.set(key, { code: 'BUSY' });
-        if (this.session === 'idle') {
-          this.session = 'busy';
-          this.updateStatus();
-        }
+        if (this.sessionView.pageRefused()) this.updateStatus();
         if (!this.busyRetry) this.busyRetry = setTimeout(() => this.unblockBusy(), 1000);
         return;
       default:
@@ -1399,7 +1414,7 @@ export class Grid {
     if (this.popReq !== null) this.rpc.cancel(this.popReq);
     this.popReq = null;
     if (tile && !tile.truncated(c, r - tile.rowStart)) {
-      this.el.popText.value = tile.cell(c, r - tile.rowStart);
+      this.el.popText.value = fullCellText(tile.page, this.columns, c, r - tile.rowStart);
       this.el.popText.focus();
       this.el.popText.select();
       return;
@@ -1442,7 +1457,7 @@ export class Grid {
     this.el.canvas.focus();
   }
 
-  /** Copies the selection as TSV (with the column names when `withHeader` is true), 100,000 cells at most. */
+  /** Copies the full values of the selection as TSV (with the column names when `withHeader` is true), 100,000 cells at most. */
   async copySelection(withHeader: boolean): Promise<void> {
     if (!this.initialized || this.copying || this.nrows === 0 || this.ncols === 0) return;
     const g = this.sel.range();
@@ -1459,7 +1474,6 @@ export class Grid {
     this.copying = job;
     this.updateStatus();
     let cut = 0;
-    const fmt = new CellFormatter();
     try {
       for (const [start, count] of rowChunks(g.r0, g.r1, COPY_CHUNK)) {
         const { req, promise } = this.rpc.page(start, count, cols, this.dictsKnown(cols));
@@ -1468,16 +1482,7 @@ export class Grid {
         job.reqs.delete(req);
         if (job.cancelled) return;
         const page = decodePage(m.header, m.buffer, m.payloadOffset, m.payloadLength, this.dicts);
-        const decoded = cols.map((c) => page.byCol.get(c));
-        for (let i = 0; i < page.header.row_count; i++) {
-          const row: string[] = new Array(cols.length);
-          for (let j = 0; j < cols.length; j++) {
-            const col = decoded[j];
-            row[j] = col ? fmt.format(col, this.columns[cols[j]!], i) : '';
-            if (col?.truncated && (col.truncated[i >> 3]! & (1 << (i & 7))) !== 0) cut++;
-          }
-          rows.push(row);
-        }
+        cut += addCopyRows(rows, page, this.columns, cols);
       }
       this.rpc.send({ kind: 'copy', text: toTsv(rows) });
       const n = (g.r1 - g.r0 + 1) * cols.length;

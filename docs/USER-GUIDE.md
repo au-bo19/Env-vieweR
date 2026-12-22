@@ -59,7 +59,7 @@ For a session that is not in the list, use **Copy attach code…**. This command
 - **Follow mode.** The pane shows the session that ran code last. When more than one session is open, the pane changes when you go from one session to a different session. A notebook that you look at has priority over other sessions.
 - **The pin.** Select a session in the header, or click the pin. The pane then stays on that session until you remove the pin.
 - **Search.** Type in the search box to find a name in all sessions. Press Enter to show the session and select the variable.
-- **Expand.** You can expand lists, dicts, tuples, structs and named tuples. The pane shows 100 child items at a time.
+- **Expand.** You can expand lists, dicts, tuples, structs and named tuples. The pane shows 100 child items at a time. The expanded items also update after each command.
 - **Open a table.** Double-click the table, or click the table icon on its row. **Open Table…** at the top of the pane shows all tables in all sessions.
 
 The pane gets variable lists only while it is visible. When the pane is hidden, your sessions do no work for it.
@@ -76,7 +76,7 @@ The viewer reads only the rows on the screen. Thus, a large table opens as quick
 | Search all columns | Ctrl+F |
 | Go to a row | Ctrl+G |
 | See the full text of a cell | Enter, or double-click |
-| Copy | Ctrl+C (Ctrl+Shift+C to include the column names), up to 100,000 cells |
+| Copy | Ctrl+C (Ctrl+Shift+C to include the column names), up to 100,000 cells. The grid shows decimal numbers with 7 digits. The copy has all their digits |
 | Select all | Ctrl+A |
 | Move | Arrow keys, Page Up, Page Down, Home and End. Add Ctrl to go to the corners of the table |
 | Stop a long sort or filter | Click **Cancel** in the status bar |
@@ -88,7 +88,7 @@ The viewer reads only the rows on the screen. Thus, a large table opens as quick
 
 ## Memory
 
-Env vieweR does not copy your table to sort it. A sorted or filtered view uses approximately **4 bytes per row** while it is open. While a sort runs, it uses **16 to 20 bytes per row**. For 30 million rows, these values are 120 MB and approximately 600 MB.
+Env vieweR does not copy your whole table to sort it. If a sort column is stored in more than one chunk (for example from a parquet file), the sort makes a temporary copy of that column, and the memory check includes it. A sorted or filtered view uses approximately **4 bytes per row** while it is open. While a sort runs, it uses **16 to 20 bytes per row**. In Julia, each additional sort column uses approximately 8 bytes per row more. For 30 million rows, these values are 120 MB and approximately 600 MB.
 
 Before a sort or filter starts, Env vieweR compares the memory that the operation needs with the available memory. It always keeps a reserve free. The reserve is the larger of 1 GB and 10% of the RAM (`envViewer.memoryReserveMB`). In a container, the memory limit of the container applies, not the memory of the machine. If there is not sufficient memory, the viewer tells you, for example: "Sorting needs about 600 MB; 300 MB is available." Your session does not change.
 
@@ -106,6 +106,8 @@ Before a sort or filter starts, Env vieweR compares the memory that the operatio
 | `envViewer.disconnectedGraceSeconds` | `30` | The time that a closed session stays in the list, in gray |
 
 A change to `envViewer.memoryReserveMB` or `envViewer.slowOperationSeconds` applies only to sessions that start after the change. A change to `envViewer.busyTimeoutMs` or `envViewer.disconnectedGraceSeconds` applies after you reload the window.
+
+`envViewer.nativeRepl.injectProcessEnv` applies only from your user settings, also in remote windows. A project cannot change it. The value is the same for all VS Code profiles.
 
 ## Limits
 

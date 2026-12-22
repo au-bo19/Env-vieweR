@@ -2,8 +2,10 @@
  * The selection (one rectangle, from an anchor to the active cell), the copy limit, and the TSV output.
  * Pure functions, no DOM.
  */
+import { isTruncated, type DecodedPage } from '../../../protocol/page.ts';
+import type { ColumnInfo } from '../../../protocol/types.ts';
 import { MAX_COPY_CELLS } from '../../shared/messages.ts';
-import { sep3 } from './format.ts';
+import { CellFormatter, sep3 } from './format.ts';
 
 export interface Cell { r: number; c: number }
 /** An inclusive, normalized rectangle. */
@@ -72,6 +74,27 @@ export function tsvField(s: string): string {
 /** Rows of fields to TSV text, with "\n" line ends (no CR) and no newline at the end. */
 export function toTsv(rows: readonly (readonly string[])[]): string {
   return rows.map((r) => r.map(tsvField).join('\t')).join('\n');
+}
+
+const fullFmt = new CellFormatter(true);
+
+/** The full value of a cell of a page (column `c`, row `i` in the page), for a copy and the cell popover. */
+export function fullCellText(page: DecodedPage, columns: readonly ColumnInfo[], c: number, i: number): string {
+  const col = page.byCol.get(c);
+  return col ? fullFmt.format(col, columns[c], i) : '';
+}
+
+/** Adds the rows of a page to `rows` as full values. Returns the number of cells that the agent cut. */
+export function addCopyRows(rows: string[][], page: DecodedPage, columns: readonly ColumnInfo[], cols: readonly number[]): number {
+  let cut = 0;
+  for (let i = 0; i < page.header.row_count; i++) {
+    rows.push(cols.map((c) => fullCellText(page, columns, c, i)));
+    for (const c of cols) {
+      const col = page.byCol.get(c);
+      if (col && isTruncated(col, i)) cut++;
+    }
+  }
+  return cut;
 }
 
 /** Splits rows [r0, r1] into chunks of `chunk` rows at most, for the requests. */

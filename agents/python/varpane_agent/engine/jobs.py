@@ -13,9 +13,9 @@
 from __future__ import annotations
 
 import os
-import queue
 import threading
 import time
+from collections import deque
 from typing import Any, Callable, Iterable, List, Optional, Sequence, TypeVar
 
 from .. import log
@@ -34,39 +34,41 @@ class Cancelled(Exception):
 
 
 class _Pool:
-    """Daemon worker threads that get work from one queue. Each thread stops after POOL_IDLE_S without work."""
+    """Daemon worker threads that get work from one queue. Each thread stops after POOL_IDLE_S without work.
+    One lock guards the queue and the two counts: a thread that stops does it only while the queue is empty, and
+    submit() starts a thread when there are more tasks than threads that wait."""
 
     def __init__(self) -> None:
-        self.q: "queue.SimpleQueue[Any]" = queue.SimpleQueue()
-        self.lock = threading.Lock()
+        self.tasks: "deque[Callable[[], None]]" = deque()
+        self.cv = threading.Condition()
         self.alive = 0
-        self.idle = 0
+        self.idle = 0  # the threads in cv.wait
         self.size = THREADS
 
     def submit(self, fn: Callable[[], None]) -> None:
-        with self.lock:
-            if self.idle == 0 and self.alive < self.size:
+        with self.cv:
+            self.tasks.append(fn)
+            if len(self.tasks) > self.idle and self.alive < self.size:
                 self.alive += 1
                 threading.Thread(target=self._main, name=f"varpane-pool-{self.alive}", daemon=True).start()
-        self.q.put(fn)
+            self.cv.notify()
 
     def _main(self) -> None:
         while True:
-            with self.lock:
-                self.idle += 1
-            try:
-                fn = self.q.get(timeout=POOL_IDLE_S)
-            except queue.Empty:
-                with self.lock:
+            with self.cv:
+                while not self.tasks:
+                    self.idle += 1
+                    woken = self.cv.wait(POOL_IDLE_S)
                     self.idle -= 1
-                    self.alive -= 1
-                return
-            with self.lock:
-                self.idle -= 1
+                    if not woken and not self.tasks:  # a task can arrive exactly at the timeout
+                        self.alive -= 1
+                        return
+                fn = self.tasks.popleft()
             try:
                 fn()
             except BaseException:  # tasks catch their own errors. This is the last protection
                 log.exception("pool task failed")
+            del fn  # it holds the arrays of its job
 
 
 _pool: Optional[_Pool] = None

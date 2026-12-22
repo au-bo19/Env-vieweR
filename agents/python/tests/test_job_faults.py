@@ -9,8 +9,10 @@ in test_kernel_faults.py.
 5. Hostile values: __lt__ that raises or hangs, mixed str/int/bytes, a str subclass with hostile methods.
 6. A busy session: the job stops and continues. The command of the user does not become slower.
 7. Warnings in a job stay silent.
-8. A regex that takes a long time (Python re, catastrophic backtracking) is cancelled between chunks.
+8. A regex that takes a long time (Python re, a slow pattern on many rows) is cancelled between chunks.
 9. A new sort or filter replaces a running job: the view versions never go down, also if the old job ends late.
+10. A cancel that comes before the job (or the waiting page) is known, at its end, and over a new connection.
+11. The thread pool: enough threads for the tasks, and a task that comes exactly when a thread times out.
 """
 
 import gc
@@ -20,6 +22,7 @@ import os
 import sys
 import threading
 import time
+import types
 import unittest
 import warnings
 
@@ -286,6 +289,72 @@ class Faults(unittest.TestCase):
                 r, e = self.req("get_page", {"view_id": vid, "row_start": 0, "row_count": 3, "columns": [0]})
                 self.assertIsNone(e)
 
+    def test_cancel_while_the_worker_prepares_the_job(self):
+        # Before, this cancel was lost: the reader thread found no job, and the worker did not look again.
+        vid = self.open("a")
+        real = viewjobs.engine_columns
+        entered, gate = threading.Event(), threading.Event()
+
+        def engine_columns(*args):
+            entered.set()
+            gate.wait(30)
+            self.busy.set()  # the job stops at its first check, so it cannot complete before the cancel
+            return real(*args)
+
+        viewjobs.engine_columns = engine_columns
+        try:
+            for method, params in (("set_sort", {"keys": [{"col": 0, "desc": False, "nulls_last": True}]}),
+                                   ("set_filter", {"filters": [{"col": 0, "op": "range", "min": 0.2}]}),
+                                   ("column_profile", {"col": 0, "kind": "range"})):
+                with self.subTest(method=method):
+                    entered.clear()
+                    gate.clear()
+                    rid = self.s.send_request(method, dict(params, view_id=vid))
+                    self.assertTrue(entered.wait(10))
+                    self.assertEqual(self.req("cancel", {"id": rid}), ({}, None))
+                    gate.set()
+                    try:
+                        h = self.s.wait_response(rid, 5).header
+                    finally:
+                        self.busy.clear()
+                    self.assertEqual(h.get("error", {}).get("code"), "CANCELLED", h)
+                    # One reply only, and the view is as before.
+                    r, e = self.req("get_page", {"view_id": vid, "row_start": 0, "row_count": 1, "columns": [0]})
+                    self.assertIsNone(e)
+                    self.assertEqual(r["nrows_visible"], self.N)
+                    self.assertNotIn("row_ids", r)
+                    self.assertNotIn(rid, self.s.responses)
+                    self.assertNotIn(rid, self.agent.cancelled)
+        finally:
+            gate.set()
+            viewjobs.engine_columns = real
+
+    def test_cancel_before_a_page_waits_for_the_first_screen(self):
+        vid = self.open("a")
+        v = self.service.views.views[vid]
+        job = viewjobs.ViewJob("sort", lambda: False, lambda *a: None)  # a sort that shows its first 10 rows
+        job.first, job.first_version = np.arange(10), 2
+        v.job = job
+        real = self.service.views.get_page
+        entered, gate = threading.Event(), threading.Event()
+
+        def get_page(*args):
+            entered.set()
+            gate.wait(30)
+            return real(*args)
+
+        self.service.views.get_page = get_page
+        rid = self.s.send_request("get_page", {"view_id": vid, "row_start": 100, "row_count": 1, "columns": [0]})
+        self.assertTrue(entered.wait(10))
+        self.assertEqual(self.req("cancel", {"id": rid}), ({}, None))
+        gate.set()
+        try:
+            h = self.s.wait_response(rid, 5).header
+        finally:
+            v.job = None
+        self.assertEqual(h.get("error", {}).get("code"), "CANCELLED", h)
+        self.assertEqual(job.waiting, [])
+
     def test_cancel_after_completion_is_harmless(self):
         vid = self.open("a")
         r, e = self.req("set_sort", {"view_id": vid, "keys": [{"col": 0, "desc": False, "nulls_last": True}]})
@@ -368,25 +437,29 @@ class Faults(unittest.TestCase):
     # ---- 8. a slow regular expression ---------------------------------------------------------
 
     @unittest.skipUnless(HAS["pandas"], "needs pandas")
-    def test_catastrophic_regex_is_cancellable(self):
+    def test_a_slow_regex_is_cancellable(self):
         import pandas as pd
-        self.ns["r"] = pd.DataFrame({"s": pd.Series(["a" * 17 + "!"] * 20000, dtype=object)})
+        # Each row is a different text of 1,500 characters: `.*x` tries it from each position (about 1 ms).
+        self.ns["r"] = pd.DataFrame({"s": pd.Series([f"{i:05}" + "a" * 1500 for i in range(60000)], dtype=object)})
         vid = self.open("r")
-        if HAS["pyarrow"]:
-            # These venvs load pyarrow: the engine converts the column, and RE2 has no backtracking. Thus
-            # use the re of Python through a session without pyarrow: remove pyarrow from the view of this agent.
-            saved = sys.modules.pop("pyarrow")
+        # RE2 and Rust regex have no backtracking. Thus use the re of Python through a session without these
+        # libraries: remove them from the view of this agent.
+        saved = {m: sys.modules.pop(m) for m in ("pyarrow", "polars") if m in sys.modules}
         try:
-            rid = self.s.send_request("set_filter", {"view_id": vid, "filters": [{"col": 0, "op": "regex", "text": "(a+)+$"}]})
+            _, e = self.req("set_filter", {"view_id": vid, "filters": [{"col": 0, "op": "regex", "text": "(a+)+$"}]})
+            self.assertEqual(e, "BAD_REQUEST", "exponential backtracking: refused")
+            rid = self.s.send_request("set_filter", {"view_id": vid, "filters": [{"col": 0, "op": "regex", "text": ".*x"}]})
             time.sleep(0.5)
+            t0 = time.monotonic()
+            self.assertIsNone(self.req("list_variables", {})[1])
+            self.assertLess(time.monotonic() - t0, 5, "the session answers during the filter")
             t0 = time.monotonic()
             self.s.send_request("cancel", {"id": rid})
             h = self.s.wait_response(rid, 60).header
             self.assertEqual(h.get("error", {}).get("code"), "CANCELLED", h)
             self.assertLess(time.monotonic() - t0, 10, "cancelled between chunks")
         finally:
-            if HAS["pyarrow"]:
-                sys.modules["pyarrow"] = saved
+            sys.modules.update(saved)
         self.assertIsNone(self.req("list_variables", {})[1])
 
 
@@ -566,6 +639,133 @@ class ReplacedJobs(unittest.TestCase):
         self.finish(b, order[self.a[order] <= 0.5][:5].tolist())
         self.assertGreater(b.result["view_version"], a.result["view_version"])
         self.assertEqual(b.result["nrows_visible"], a.result["nrows_visible"])
+
+
+class CancelOrders(unittest.TestCase):
+    """10. The parts that need no table."""
+
+    def test_a_waiting_page_gets_one_reply_when_the_job_ends_during_the_cancel(self):
+        # The job ends between the two steps of the cancel (find the request, remove it).
+        replies = []
+        ctx = ReqCtx(7, lambda **kw: replies.append(kw["error"].code), later=lambda fn: replies.append("later"))
+        view = types.SimpleNamespace(id="v1", lock=threading.Lock(), state=None, new_version=lambda: 3)
+        view.state = viewjobs.ViewState(1, 10)
+        job = view.job = viewjobs.ViewJob("sort", lambda: False, lambda *a: None)
+        end = threading.Thread(target=viewjobs._finish, args=(view, job, ReqCtx(1), None, jobs.Cancelled(), 0, "Sorting"))
+
+        class Waiting(list):
+            def remove(self, entry):
+                end.start()
+                end.join(0.2)  # does not end while the cancel holds the lock
+                super().remove(entry)
+
+        job.waiting = Waiting([(ctx, None)])
+        service = Service(lambda: {})
+        service.views.views["v1"] = view
+        service.cancel(7)
+        end.join(10)
+        self.assertEqual(replies, ["CANCELLED"])
+
+    def test_a_cancel_before_the_job_stops_a_very_fast_job(self):
+        # The cancel came while the handler prepared the job, and the job is complete before run_job returns.
+        import fixture
+        fixture.register()
+        t = fixture.VirtualTable.standard(10, 2)
+        service = Service(lambda: {"t": t})
+        vid = service.handle("open_view", {"path": [{"name": "t"}]})[0]["view_id"]
+        real = viewjobs.run_job
+        viewjobs.run_job = lambda *a: real(*a).join(30)
+        service.is_cancelled = lambda rid: True
+        try:
+            for method, p in (("set_sort", {"keys": []}), ("set_filter", {"filters": []})):
+                with self.subTest(method):
+                    service.ctx = ctx = ReqCtx(3)
+                    self.assertIs(service.handle(method, dict(p, view_id=vid)), DEFERRED)
+                    self.assertEqual([e and e.code for _, e, _ in ctx.replies], ["CANCELLED"])
+                    self.assertEqual(service.views.views[vid].state.version, 1)
+                    self.assertEqual(service.inflight, {})
+        finally:
+            viewjobs.run_job = real
+
+    def test_a_new_connection_stops_the_jobs_without_a_view(self):
+        service = Service(lambda: {})
+        service.ctx = ReqCtx(5)
+        old, new = jobs.Job("estimate_size"), jobs.Job("estimate_size")
+        service._track(old)
+        service.reset()
+        self.assertTrue(old.cancelled)
+        service._track(new)  # the new connection uses the same request ID
+        old.finish()
+        self.assertTrue(service.cancel(5), "the end of the old job does not remove the new one")
+        self.assertTrue(new.cancelled)
+        new.finish()
+        self.assertEqual(service.inflight, {})
+
+
+class PoolThreads(unittest.TestCase):
+    """11. The thread pool alone."""
+
+    def setUp(self):
+        self.saved = jobs.POOL_IDLE_S
+        self.pool = jobs._Pool()
+        self.pool.size = 3
+
+    def tearDown(self):
+        jobs.POOL_IDLE_S = self.saved
+
+    def until(self, cond):
+        t0 = time.monotonic()
+        while not cond():
+            self.assertLess(time.monotonic() - t0, 10, "timeout")
+            time.sleep(0.001)
+
+    def test_one_idle_thread_does_not_get_all_the_tasks(self):
+        # Before, submit() saw the idle thread for each task, so three tasks ran on one thread.
+        jobs.POOL_IDLE_S = 30
+        self.pool.submit(lambda: None)
+        self.until(lambda: self.pool.idle == 1)
+        together, done = threading.Barrier(3), []
+
+        def task():
+            try:
+                together.wait(5)
+                done.append(True)
+            except threading.BrokenBarrierError:
+                done.append(False)
+
+        for _ in range(3):
+            self.pool.submit(task)
+        self.until(lambda: len(done) == 3)
+        self.assertEqual(done, [True] * 3)
+        self.assertEqual(self.pool.alive, 3)
+
+    def test_a_task_that_comes_at_the_timeout_runs(self):
+        pool, ran = self.pool, threading.Event()
+
+        class Late(threading.Condition):
+            late = True
+
+            def wait(self, timeout=None):
+                super().wait(0)
+                if self.late:
+                    self.late = False
+                    pool.submit(ran.set)  # after the timeout, before the thread looks at the queue again
+                return False
+
+        pool.cv = Late()
+        pool.submit(lambda: None)
+        self.assertTrue(ran.wait(5))
+        self.until(lambda: pool.alive == 0)
+        self.assertEqual((pool.idle, len(pool.tasks)), (0, 0))
+
+    def test_the_threads_stop_and_start_again(self):
+        jobs.POOL_IDLE_S = 0.01
+        for _ in range(3):
+            ran = threading.Event()
+            self.pool.submit(ran.set)
+            self.assertTrue(ran.wait(5))
+            self.until(lambda: self.pool.alive == 0)
+        self.assertEqual(self.pool.idle, 0)
 
 
 if __name__ == "__main__":

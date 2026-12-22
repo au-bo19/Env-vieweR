@@ -4,7 +4,7 @@
  * This module does not depend on a language: it knows only ColumnInfo.
  */
 import type { ColumnInfo, Filter, LevelsProfile, RangeProfile, Scalar, TimeUnit } from '../../../protocol/types.ts';
-import { daysFromCivil, fmtDate, fmtDatetime, fmtFloat, zoneOffsets } from './format.ts';
+import { civilFromDays, daysFromCivil, fmtDate, fmtDatetime, fmtFloat, fmtFloatFull, zoneOffsets } from './format.ts';
 
 export type WidgetKind = 'range' | 'levels' | 'text' | 'none';
 export type TextMode = 'contains' | 'starts_with' | 'equals' | 'regex';
@@ -62,10 +62,34 @@ const DIGITS: Record<TimeUnit, number> = { s: 0, ms: 3, us: 6, ns: 9 };
 export class BoundError extends Error {}
 
 /**
+ * The instant for a wall time in a zone, both as counts of a unit (`per` in one second). As a minimum: the first
+ * instant whose wall time is `wall` or later. As a maximum: the last instant whose wall time is `wall` or earlier.
+ * Thus a wall time that the clock skips gives the instant of the change (as a maximum, the last one before it),
+ * and for a wall time that occurs two times, the range contains both.
+ */
+function instantOf(wall: bigint, per: bigint, tz: string, isMax: boolean): bigint {
+  const z = zoneOffsets(tz);
+  const sec = Number(wall / per);
+  // Offsets are less than one day, so the instant is between these two buckets of 15 minutes.
+  let lo = Math.floor(sec / 900) - 97, hi = lo + 194;
+  const a = z.offset(lo * 900), b = z.offset(hi * 900);
+  const before = wall - BigInt(a) * per, after = wall - BigInt(b) * per;
+  if (a === b) return before;
+  while (hi - lo > 1) {
+    const mid = Math.floor((lo + hi) / 2);
+    if (z.offset(mid * 900) === a) lo = mid;
+    else hi = mid;
+  }
+  const change = BigInt(hi * 900) * per; // the first instant with the offset b
+  if (isMax) return after >= change ? after : before < change ? before : change - 1n;
+  return before < change ? before : after > change ? after : change;
+}
+
+/**
  * Parses the text of a range box for a column: a number (64-bit integers above 2^53 as decimal strings), a
  * date ("2024-03-01") as its day number, or a datetime ("2024-03-01 14:30") in the zone of the column as an
  * int64 count of its unit (decimal string). A date alone as the maximum of a datetime means the end of that
- * day. Returns undefined for an empty box. For other incorrect text, throws BoundError with a short sentence.
+ * day. For clock changes, refer to instantOf. Returns undefined for an empty box. For other incorrect text, throws BoundError with a short sentence.
  */
 export function parseBound(info: ColumnInfo, text: string, isMax = false): number | string | undefined {
   const lt = info.logical_type;
@@ -77,23 +101,19 @@ export function parseBound(info: ColumnInfo, text: string, isMax = false): numbe
     const m = DT_RE.exec(s);
     if (!m) throw new BoundError(lt === 'date' ? 'Type a date like 2024-03-01.' : 'Type a date and time like 2024-03-01 14:30.');
     const y = Number(m[1]), mo = Number(m[2]), d = Number(m[3]);
-    if (mo < 1 || mo > 12 || d < 1 || d > 31) throw new BoundError('That is not a valid date.');
     const days = daysFromCivil(y, mo, d);
+    const [, mo1, d1] = civilFromDays(days);
+    if (mo1 !== mo || d1 !== d) throw new BoundError('That is not a valid date.'); // February 30 comes back as March 1
+    if (Number(m[4] ?? 0) > 23 || Number(m[5] ?? 0) > 59 || Number(m[6] ?? 0) > 59) throw new BoundError('That is not a valid time.');
     if (lt === 'date') return days;
     const unit = info.unit ?? 'ns';
     const dateOnly = m[4] === undefined;
     const secOfDay = dateOnly ? (isMax ? 86400 : 0) : Number(m[4]) * 3600 + Number(m[5]) * 60 + Number(m[6] ?? 0);
-    const local = days * 86400 + secOfDay;
-    let utc = local;
-    if (info.tz) {
-      const z = zoneOffsets(info.tz);
-      utc = local - z.offset(local - z.offset(local));
-    }
-    let v = BigInt(utc) * PER_SECOND[unit];
+    let v = BigInt(days * 86400 + secOfDay) * PER_SECOND[unit];
     const frac = m[7];
     if (frac && DIGITS[unit] > 0) v += BigInt(frac.slice(0, DIGITS[unit]).padEnd(DIGITS[unit], '0'));
     if (dateOnly && isMax) v -= 1n; // the end of that day
-    return String(v);
+    return String(info.tz ? instantOf(v, PER_SECOND[unit], info.tz, isMax) : v);
   }
   if (s === 'Inf' || s === 'Infinity' || s === '+Inf' || s === '+Infinity') return 'Infinity';
   if (s === '-Inf' || s === '-Infinity') return '-Infinity';
@@ -102,10 +122,11 @@ export function parseBound(info: ColumnInfo, text: string, isMax = false): numbe
     const b = BigInt(s);
     return b > 9007199254740991n || b < -9007199254740991n ? b.toString() : Number(s);
   }
-  return Number(s);
+  const x = Number(s);
+  return Number.isFinite(x) ? x : x > 0 ? 'Infinity' : '-Infinity'; // "1e999": JSON has no infinite numbers
 }
 
-/** A profile bound as placeholder text for a range box. */
+/** A bound as text in the format of the column, floats rounded as in the cells: the placeholder of a range box. */
 export function boundText(info: ColumnInfo, v: number | string | null): string {
   if (v === null) return '';
   const lt = info.logical_type;
@@ -115,6 +136,13 @@ export function boundText(info: ColumnInfo, v: number | string | null): string {
   }
   if (typeof v === 'number' && !INT.has(lt)) return fmtFloat(v);
   return String(v);
+}
+
+/** A bound as text for a range box. parseBound gives the same bound back. */
+function exactBoundText(info: ColumnInfo, v: number | string): string {
+  const lt = info.logical_type;
+  if (typeof v === 'number' && lt !== 'date' && lt !== 'datetime') return Number.isSafeInteger(v) ? String(v) : fmtFloatFull(v);
+  return boundText(info, v);
 }
 
 /** The range profile as "min – max" placeholders. */
@@ -169,8 +197,8 @@ export function toFilters(columns: readonly ColumnInfo[], state: ReadonlyMap<num
 
 /**
  * The widget states that show a set of filters (after a hide and show, a Reopen or a re-apply): the
- * inverse of toFilters for the filters that it makes. Range bounds come back as the values of the agent, shown
- * with boundText.
+ * inverse of toFilters for the filters that it makes. Range bounds come back as text that gives
+ * exactly the same bounds.
  */
 export function fromFilters(columns: readonly ColumnInfo[], filters: readonly Filter[]): Map<number, ColFilter> {
   const out = new Map<number, ColFilter>();
@@ -187,8 +215,8 @@ export function fromFilters(columns: readonly ColumnInfo[], filters: readonly Fi
       case 'is_missing': s.missing = 'only'; break;
       case 'not_missing': s.missing = 'hide'; break;
       case 'range':
-        if (f.min !== undefined) s.min = boundText(info, f.min);
-        if (f.max !== undefined) s.max = boundText(info, f.max);
+        if (f.min !== undefined) s.min = exactBoundText(info, f.min);
+        if (f.max !== undefined) s.max = exactBoundText(info, f.max);
         break;
       case 'in': s.values = [...f.values]; break;
       case 'contains': case 'starts_with': case 'equals': case 'regex':

@@ -229,6 +229,8 @@ function execute(s::Service, method, params)
     end
 end
 
+is_cancelled(a::Agent, rid::Int) = lock(() -> rid in a.cancelled, a.clock)
+
 function take_cancelled!(a::Agent, rid::Int)
     lock(a.clock) do
         rid in a.cancelled ? (delete!(a.cancelled, rid); true) : false
@@ -268,8 +270,8 @@ end
 """The reply channel of one request, usable from all threads (the connection locks its writes)."""
 function request_ctx(a::Agent, conn, rid::Int)
     rep = (; result=nothing, error=nothing, parts=nothing) -> begin
+        conn === a.conn || return nothing  # else the ID can belong to a request of the new connection
         lock(() -> delete!(a.cancelled, rid), a.clock)
-        conn === a.conn || return nothing
         error === nothing ? reply(a, conn, rid; result=result, parts=parts) : reply(a, conn, rid; error=error)
     end
     prog = (d, t, ph) -> (conn === a.conn && send_event(a, "progress",
@@ -453,6 +455,7 @@ function start(kind::Symbol=:repl; ns=Main, ipc=get(ENV, "VARPANE_IPC", ""), tok
         a = Agent(Service(ns), kind === :kernel ? "kernel" : "repl", label, frontend, ipc, token; link_id=link_id)
         a.service.busy = () -> is_busy(a)
         a.service.on_worker = f -> on_worker(a, f)
+        a.service.is_cancelled = rid -> is_cancelled(a, rid)
         AGENT[] = a
         @async worker_main(a)
         spawn_default(() -> io_main(a))

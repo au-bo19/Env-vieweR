@@ -19,7 +19,9 @@ import {
   filterFloors, fromFilters, isActive, levelLabel, profileKindFor, rangePlaceholders, toFilters, widgetKind,
   type ColFilter, type MissingMode, type TextMode,
 } from './core/filterModel.ts';
+import { revertedWidgets } from './core/filterRevert.ts';
 import { fmtCount } from './core/format.ts';
+import { ProfileCache } from './core/profiles.ts';
 import { filterKey } from './core/viewctl.ts';
 import type { Grid, ViewUiState } from './grid.ts';
 import type { Rpc } from './rpc.ts';
@@ -36,6 +38,7 @@ export interface FilterElements {
 }
 
 type Profile = RangeProfile | LevelsProfile;
+type ProfileError = { code?: string; message?: string; detail?: ErrorDetail };
 
 const MODES: [TextMode, string][] = [['contains', 'Contains'], ['starts_with', 'Starts with'], ['equals', 'Equals'], ['regex', 'Regular expression']];
 const MISSING: [MissingMode, string][] = [['any', 'Any'], ['only', 'Only missing'], ['hide', 'Hide missing']];
@@ -53,7 +56,7 @@ function h<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Record<string, 
 export class FilterBar {
   open = false;
   private readonly state = new Map<number, ColFilter>();
-  private readonly profiles = new Map<number, Profile | 'pending' | 'error'>();
+  private readonly profiles = new ProfileCache<Profile, ProfileError>();
   private readonly widgets = new Map<number, HTMLElement>();
   private readonly errors = new Map<number, string>();
   /** The reason that the profile of a column failed (errorText.ts). The tooltip of the widget shows it until the profile operates. */
@@ -122,6 +125,7 @@ export class FilterBar {
     });
     grid.onViewMoved = () => this.layout();
     grid.onViewState = () => this.refreshButton();
+    grid.onFilterReverted = (filters, search) => this.revert(filters, search);
     grid.onFind = () => {
       el.search.focus();
       el.search.select();
@@ -219,29 +223,36 @@ export class FilterBar {
   }
 
   private profile(col: number): Profile | undefined {
-    const p = this.profiles.get(col);
-    return p && p !== 'pending' && p !== 'error' ? p : undefined;
+    return this.profiles.get(col);
   }
 
-  /** Asks for the profile of the column one time. The widget is made again when the profile arrives. */
-  private needProfile(col: number, then?: () => void): void {
-    if (this.profiles.has(col)) {
-      if (this.profile(col)) then?.();
-      return;
-    }
+  /**
+   * Asks for the profile of the column one time. The widget is made again when the profile arrives. `then` gets
+   * null, or the sentence of the error. After an error, the widget asks again the next time.
+   */
+  private needProfile(col: number, then?: (error: string | null) => void): void {
     const kind = profileKindFor(this.columns[col]!);
     if (!kind) return;
-    this.profiles.set(col, 'pending');
-    this.rpc.profile(col, kind).promise.then((p) => {
-      this.profiles.set(col, p);
-      this.profileNotes.delete(col);
-      this.rebuild(col);
-      then?.();
-    }, (e: { code?: string; message?: string; detail?: ErrorDetail }) => {
-      this.profiles.delete(col); // the widget asks again the next time
-      if (e.code === 'CANCELLED') return;
-      this.profileNotes.set(col, errorText('profile', e.code, e.message, e.detail).text);
-      this.rebuild(col);
+    const load = () => {
+      const { promise } = this.rpc.profile(col, kind);
+      return promise.then((p) => {
+        this.profileNotes.delete(col);
+        return p;
+      }, (e: ProfileError) => {
+        if (e.code !== 'CANCELLED') {
+          const note = errorText('profile', e.code, e.message, e.detail).text;
+          this.profileNotes.set(col, note);
+          // Only the tooltip: a new widget gets the focus again, and its focus event would send the request again.
+          const w = this.widgets.get(col);
+          if (w && !this.errors.has(col)) w.title = note;
+        }
+        throw e;
+      });
+    };
+    const isNew = !this.profile(col);
+    this.profiles.need(col, load, (e) => {
+      if (isNew && !e) this.rebuild(col);
+      then?.(e ? errorText('profile', e.code, e.message, e.detail).text : null);
     });
   }
 
@@ -392,10 +403,11 @@ export class FilterBar {
     if (levelsCol) {
       const list = h('div', { class: 'pop-levels' }, h('div', { class: 'pop-note' }, 'Loading values…'));
       pop.append(list);
-      this.needProfile(col, () => {
-        if (this.popCol === col) this.fillLevels(col, list);
+      this.needProfile(col, (error) => {
+        if (!list.isConnected) return; // the menu closed in the meantime
+        if (error === null) this.fillLevels(col, list);
+        else list.replaceChildren(h('div', { class: 'pop-note' }, error));
       });
-      if (this.profile(col)) this.fillLevels(col, list);
     }
     const r = anchor.getBoundingClientRect();
     pop.style.left = `${Math.max(0, Math.min(r.left, window.innerWidth - 260))}px`;
@@ -491,6 +503,26 @@ export class FilterBar {
     const text = this.el.search.value;
     const search: SearchSpec | undefined = text ? (this.searchCase ? { text, case_sensitive: true } : { text }) : undefined;
     this.grid.ctl?.filter(filters, search);
+    this.refreshButton();
+    this.grid.uiChanged();
+  }
+
+  /** After Cancel: the widgets and the search box show the filters of the view again. */
+  private revert(filters: Filter[], search: SearchSpec | undefined): void {
+    if (this.timer !== undefined) return; // the user typed in the meantime: that request goes out soon
+    for (const [c, f] of revertedWidgets(this.columns, this.state, filters)) {
+      this.state.set(c, f);
+      this.errors.delete(c);
+      if (c === this.popCol) this.closePop();
+      this.rebuild(c);
+    }
+    const text = search?.text ?? '';
+    if (this.el.search.value !== text) this.el.search.value = text;
+    if (search?.text) {
+      this.searchCase = !!search.case_sensitive;
+      this.el.searchCase.classList.toggle('on', this.searchCase);
+      this.el.searchCase.setAttribute('aria-pressed', String(this.searchCase));
+    }
     this.refreshButton();
     this.grid.uiChanged();
   }

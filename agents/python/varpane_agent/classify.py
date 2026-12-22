@@ -31,7 +31,8 @@ _BUILTIN_BASES: Dict[type, str] = {
 _NAMED_BASES: Dict[str, str] = {
     "datetime.datetime": "datetime", "datetime.date": "date", "datetime.time": "time",
     "datetime.timedelta": "timedelta", "decimal.Decimal": "decimal", "fractions.Fraction": "fraction",
-    "uuid.UUID": "uuid", "pathlib.PurePath": "path", "functools.partial": "partial",
+    "uuid.UUID": "uuid", "functools.partial": "partial",
+    "pathlib.PurePath": "path", "pathlib._local.PurePath": "path",  # _local: Python 3.13
     "numpy.generic": "npscalar",
 }
 

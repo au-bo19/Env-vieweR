@@ -78,6 +78,8 @@ interface DocState {
   kernel?: JupyterKernel;
   statusSub?: Disposable;
   inflight?: Promise<boolean>;
+  /** Increases when the kernel process changes. An injection that started in an earlier epoch says nothing about the new process. */
+  epoch: number;
   restarting: boolean;
   idleTimer?: ReturnType<typeof setTimeout>;
   /** The bridge injected into this kernel instance. It waits for the agent, or the agent never came (dormant). */
@@ -117,7 +119,7 @@ export class JupyterBridge {
   private state(doc: BridgeDoc): DocState {
     let st = this.docs.get(doc.linkId);
     if (!st) {
-      st = { doc, restarting: false, dormant: false, trail: [], restartAt: 0, rechecks: 0 };
+      st = { doc, epoch: 0, restarting: false, dormant: false, trail: [], restartAt: 0, rechecks: 0 };
       this.docs.set(doc.linkId, st);
     } else st.doc = doc;
     return st;
@@ -166,6 +168,7 @@ export class JupyterBridge {
       return false;
     }
     if (!kernel) return false; // no code ran there yet
+    if (this.disposed || this.docs.get(st.doc.linkId) !== st) return false; // the document closed in the meantime
     if (st.kernel !== kernel) this.watch(st, kernel);
     if (this.d.hasSession(doc.linkId) || st.inflight) return st.inflight ?? false;
     if (reason !== 'attach') {
@@ -186,19 +189,27 @@ export class JupyterBridge {
   }
 
   private async prepareAndInject(st: DocState, kernel: JupyterKernel, code: string, reason: InjectReason): Promise<boolean> {
+    const epoch = st.epoch;
     if (this.d.prepareJulia && kernel.language.toLowerCase() === 'julia') {
       try {
         await this.d.prepareJulia();
       } catch (e) {
         this.d.logger.warn(`Jupyter: preparing the Julia agent failed: ${(e as Error).message}`);
       }
-      // In the meantime, the document closed, its kernel changed, or an agent connected (Attach).
-      if (this.disposed || this.docs.get(st.doc.linkId) !== st || st.kernel !== kernel || this.d.hasSession(st.doc.linkId)) return false;
+      // In the meantime, the document closed, its kernel changed or restarted, or an agent connected (Attach).
+      if (this.disposed || st.epoch !== epoch || this.d.hasSession(st.doc.linkId)) return false;
     }
     return this.inject(st, kernel, code, reason);
   }
 
+  /** The kernel process of the document changed or ended: a running injection does not count any more. */
+  private newEpoch(st: DocState): void {
+    st.epoch++;
+    delete st.inflight;
+  }
+
   private watch(st: DocState, kernel: JupyterKernel): void {
+    this.newEpoch(st);
     st.statusSub?.dispose();
     st.kernel = kernel;
     st.injectedAt = undefined;
@@ -218,6 +229,7 @@ export class JupyterBridge {
       case 'restarting':
       case 'autorestarting':
         // A new process: the bridge must inject its agent again.
+        this.newEpoch(st);
         st.restarting = true;
         st.injectedAt = undefined;
         st.dormant = false;
@@ -269,6 +281,7 @@ export class JupyterBridge {
 
   private async inject(st: DocState, kernel: JupyterKernel, code: string, reason: InjectReason): Promise<boolean> {
     const linkId = st.doc.linkId;
+    const epoch = st.epoch;
     const t0 = Date.now();
     const cts = this.d.newCancelSource();
     const kill = setTimeout(() => cts.cancel(), INJECT_TIMEOUT_MS);
@@ -304,10 +317,11 @@ export class JupyterBridge {
     this.d.onInjected?.(rec);
     if (!ok) return false;
     this.d.logger.info(`Jupyter: injected the agent into ${linkId} (${kernel.language}, ${reason}, ${ms} ms${outputs ? `, ${outputs} outputs` : ''}${reason === 'restart' ? `; ${st.trail.join(' ')}; rechecks ${st.rechecks}` : ''})`);
+    if (st.epoch !== epoch) return false; // the kernel restarted, changed or ended in the meantime
     st.injectedAt = Date.now();
     clearTimeout(st.dormantTimer);
     st.dormantTimer = setTimeout(() => {
-      if (this.disposed || this.d.hasSession(linkId) || st.injectedAt === undefined) return;
+      if (this.disposed || this.d.hasSession(st.doc.linkId) || st.injectedAt === undefined) return;
       st.dormant = true;
       const julia = kernel.language.toLowerCase() === 'julia' ? '; for Julia, also no precompiled agent for the Julia version of the kernel (see the agent log)' : '';
       this.d.logger.info(`Jupyter: no agent connected from ${linkId} after the injection (no VARPANE_* in the kernel: a remote kernel, or envViewer.nativeRepl.injectProcessEnv off${julia}); Attach retries`);
@@ -319,10 +333,16 @@ export class JupyterBridge {
   forget(linkId: string): void {
     const st = this.docs.get(linkId);
     if (!st) return;
+    this.newEpoch(st);
     st.statusSub?.dispose();
     clearTimeout(st.idleTimer);
     clearTimeout(st.dormantTimer);
     this.docs.delete(linkId);
+  }
+
+  /** The documents that the bridge knows. */
+  linkIds(): string[] {
+    return [...this.docs.keys()];
   }
 
   /** A notebook got a new name: its state moves to the new link. */

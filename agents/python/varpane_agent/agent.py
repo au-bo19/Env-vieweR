@@ -56,6 +56,7 @@ class Agent:
         self.connects = 0
         self.stats: Dict[str, int] = {"requests": 0, "busy": 0, "overruns": 0, "errors": 0}
         service.busy_check = busy_check
+        service.is_cancelled = lambda rid: rid in self.cancelled
 
     # ---- lifecycle ---------------------------------------------------------------------------
 
@@ -258,12 +259,14 @@ class Agent:
         self.stats["requests"] += 1
         t0 = time.perf_counter()
         self.running_id = rid
-        self.service.ctx = self._ctx(conn, rid)
+        ctx = self.service.ctx = self._ctx(conn, rid)
         try:
             params = h.get("params", {})
             out = self.service.handle(method, params if params is not None else {})  # type: ignore[arg-type]
-            if out is DEFERRED:
-                return  # a job (or a waiting page) replies to it
+            if out is DEFERRED:  # a job (or a waiting page) replies to it
+                if rid in self.cancelled:
+                    self.service.cancel(rid)  # the cancel came before the page waited (for a job: Service._track)
+                return
             result, parts = out
         except ProtoError as e:
             # Without its traceback: if `err` kept the traceback (this frame, the frames of the handler and
@@ -285,23 +288,23 @@ class Agent:
             log.warn(f"{method} took {ms:.1f} ms (budget {config.REQUEST_BUDGET_MS} ms)")
         if self.busy_check():
             # User code started while the worker read its objects: the result can be inconsistent.
-            self._reply(conn, rid, error=busy())
+            err = busy()
+        elif rid in self.cancelled:
+            err = cancelled()
+        self.cancelled.discard(rid)
+        if err is None and self._reply(conn, rid, result=result, parts=parts):
             return
-        if rid in self.cancelled:
-            self.cancelled.discard(rid)
-            self._reply(conn, rid, error=cancelled())
-            return
+        if ctx.undo is not None:
+            ctx.undo()  # the client does not know the new state, so it could never close the view, for example
         if err is not None:
             self._reply(conn, rid, error=err)
-        else:
-            self._reply(conn, rid, result=result, parts=parts)
 
     def _ctx(self, conn: Connection, rid: int) -> ReqCtx:
         """The reply channel of one request, usable from all threads (jobs)."""
 
         def reply(result: Any = None, error: Optional[ProtoError] = None, parts: Any = None) -> None:
-            self.cancelled.discard(rid)
-            if conn is self.conn:
+            if conn is self.conn:  # else the ID can belong to a request of the new connection
+                self.cancelled.discard(rid)
                 self._reply(conn, rid, result=result, error=error, parts=parts)
 
         def progress(done: int, total: int, phase: str) -> None:
@@ -345,13 +348,15 @@ class Agent:
 
     # ---- sending -----------------------------------------------------------------------------
 
-    def _reply(self, conn: Connection, rid: int, result: Any = None, error: Optional[ProtoError] = None, parts: Any = None) -> None:
+    def _reply(self, conn: Connection, rid: int, result: Any = None, error: Optional[ProtoError] = None, parts: Any = None) -> bool:
+        """Sends the response. False when it did not go out as given."""
         if error is not None:
             frame = {"type": "response", "id": rid, "error": error.to_json()}
         else:
             frame = {"type": "response", "id": rid, "result": result}
         try:
             conn.send(frame, parts)
+            return True
         except ConnectionClosed:
             pass
         except BaseException:
@@ -361,6 +366,7 @@ class Agent:
                     conn.send({"type": "response", "id": rid, "error": {"code": "INTERNAL", "message": "The agent could not encode the reply."}})
                 except BaseException:
                     pass
+        return False
 
     def _event(self, method: str, params: Dict[str, Any]) -> None:
         c = self.conn

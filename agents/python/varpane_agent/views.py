@@ -9,6 +9,9 @@ The stale state (checked at idle events, and before the first page of each gener
 - the same object, a new shape or new column types -> view_stale "shape_changed", requests get STALE;
 - the path now gives a different object      -> view_stale "data_changed". Pages continue to come from
                                                 the old object while it is alive.
+For a table in a container (d["train"], obj.df) the path tells more than the old object: "data_changed" when it
+gives a different table, also if the old one was freed, and "removed" when it gives no table.
+A derived value (a column of a table, paths.lookup) is a new object at each lookup: only its shape is compared.
 
 A view also has a sort and a filter (engine/viewjobs.py). Its ViewState holds the visible rows
 (idx, else perm, else all rows). Pages get those rows from each column (Source.write_rows) and carry
@@ -23,25 +26,32 @@ import weakref
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from . import config, log
+from .classify import type_info
 from .deferred import DEFERRED
 from .engine.cost import Confirmations
 from .engine.viewjobs import ViewState
 from .errors import ProtoError, bad_request, brief
-from .page import PageWriter
+from .page import PageWriter, cut_utf8, encode_text
+from .paths import holds
+
+
+STALE_TEXT = {"removed": "The variable was removed.", "replaced": "The table was replaced; reopen it.",
+              "shape_changed": "The table changed shape; reopen it."}
 
 
 class View:
-    __slots__ = ("id", "path", "ref", "source", "fp", "stale", "notified", "checked_gen",
+    __slots__ = ("id", "path", "derived", "ref", "source", "fp", "stale", "notified", "checked_gen",
                  "lock", "last_version", "state", "job", "conf", "profiles", "converted")
 
-    def __init__(self, vid: str, path: list, obj: Any, source: Any) -> None:
+    def __init__(self, vid: str, path: list, obj: Any, source: Any, derived: bool) -> None:
         self.id = vid
         self.path = path
-        # The view holds a top-level variable through a weak reference, so a delete frees it. A value from a
-        # longer path (a DataFrame column opened from the pane) is often a temporary object that only the view
+        self.derived = derived
+        # The view holds a variable or an entry of a container through a weak reference, so a delete frees it. A
+        # derived value (a DataFrame column opened from the pane) is a temporary object that only the view
         # refers to. Thus the view holds it through a strong reference. It shares the data of its parent.
         self.ref: Callable[[], Any]
-        if len(path) == 1:
+        if not derived:
             try:
                 self.ref = weakref.ref(obj)
             except TypeError:
@@ -49,7 +59,7 @@ class View:
         else:
             self.ref = lambda o=obj: o
         self.source = source
-        self.fp = source.fingerprint(obj) if len(path) == 1 else source.shape_key(obj)
+        self.fp = source.shape_key(obj) if derived else source.fingerprint(obj)
         # Guards last_version, state, job, and the first screen and waiting requests of the job. The worker and
         # the job threads use it for short steps only.
         self.lock = threading.Lock()
@@ -59,7 +69,7 @@ class View:
         self.conf = Confirmations()           # TOO_SLOW, then the same request confirms
         self.profiles: Dict[Any, Any] = {}    # column_profile results
         self.converted: Dict[int, Any] = {}   # object strings, converted to Arrow
-        self.stale: Optional[str] = None      # "removed" | "shape_changed" while requests fail
+        self.stale: Optional[str] = None      # "removed" | "replaced" | "shape_changed" while requests fail
         self.notified: Optional[str] = None   # the last reason sent in view_stale
         self.checked_gen = -1
 
@@ -95,11 +105,11 @@ class Views:
                 v.job.cancel("The connection closed.")
         self.views.clear()
 
-    def open(self, path: list, obj: Any, adapter: Any) -> Dict[str, Any]:
+    def open(self, path: list, obj: Any, adapter: Any, derived: bool) -> Dict[str, Any]:
         source = adapter.open(obj)
         vid = f"v{self._next}"
         self._next += 1
-        v = View(vid, path, obj, source)
+        v = View(vid, path, obj, source, derived)
         self.views[vid] = v
         return {"view_id": vid, "view_version": v.state.version, "nrows": source.nrows, "ncols": len(source.columns), "columns": source.columns}
 
@@ -127,7 +137,7 @@ class Views:
         v.checked_gen = generation
         obj = v.ref()
         reason: Optional[str] = None
-        if len(v.path) > 1:
+        if v.derived:
             # Derived values are new objects at each lookup: compare the object that the path gives now.
             try:
                 cur = resolve(v.path)
@@ -138,12 +148,9 @@ class Views:
                 reason = "removed"
             elif fp != v.fp:
                 v.stale = reason = "shape_changed"
-            if reason is not None and reason != v.notified:
-                if notify:
-                    v.notified = reason
-                return reason
-            return None
-        if obj is None:
+        elif len(v.path) > 1:
+            reason = self._check_entry(v, obj, resolve)
+        elif obj is None:
             v.stale = reason = "removed"
         else:
             try:
@@ -165,6 +172,33 @@ class Views:
             return reason
         return None
 
+    def _check_entry(self, v: View, obj: Any, resolve: Callable[[list], Any]) -> Optional[str]:
+        """The reason for a table in a container."""
+        if obj is not None and self._changed(v, obj):
+            v.stale = "shape_changed"
+            return "shape_changed"
+        try:
+            cur = resolve(v.path)
+        except ProtoError as e:
+            if e.code != "NOT_FOUND" and obj is not None:
+                return None  # TOO_SLOW: the lookup did not get to the entry, which tells nothing about the table
+            cur = None
+        except BaseException:
+            cur = None
+        if cur is obj and obj is not None:
+            return None
+        table = type_info(type(cur)).adapter is not None
+        if obj is None:
+            v.stale = "replaced" if table else "removed"
+        elif "entry" in v.path[-1]:
+            # The path has the position of the entry. A delete before it moves the table, but does not change it.
+            try:
+                if holds(resolve(v.path[:-1]), obj):
+                    return None
+            except BaseException:
+                pass
+        return "data_changed" if table else "removed"
+
     def check_all(self, resolve: Callable[[list], Any], generation: int) -> List[Tuple[str, str]]:
         out = []
         for v in list(self.views.values()):
@@ -179,19 +213,18 @@ class Views:
 
     def _changed(self, v: View, obj: Any) -> bool:
         try:
-            fp = v.source.fingerprint(obj) if len(v.path) == 1 else v.source.shape_key(obj)
+            fp = v.source.shape_key(obj) if v.derived else v.source.fingerprint(obj)
         except BaseException:
             return True
         return fp != v.fp
 
     def live(self, v: View) -> Any:
         if v.stale is not None:
-            msg = "The variable was removed." if v.stale == "removed" else "The table changed shape; reopen it."
-            raise ProtoError("STALE", msg)
+            raise ProtoError("STALE", STALE_TEXT[v.stale])
         obj = v.ref()
         if obj is None:
             v.stale = "removed"
-            raise ProtoError("STALE", "The variable was removed.")
+            raise ProtoError("STALE", STALE_TEXT["removed"])
         return obj
 
     # ---- requests ----------------------------------------------------------------------------
@@ -271,9 +304,8 @@ class Views:
         text = v.source.cell_text(obj, int(rows[row]) if rows is not None else row, col)
         if text is None:
             text = "NA"
-        b = text.encode("utf-8", "replace")
+        b = encode_text(text)
         limit = min(mb, config.GET_CELL_MAX_BYTES)
         if len(b) <= limit:
             return {"text": text, "truncated": False}
-        from .page import cut_utf8
         return {"text": cut_utf8(b, limit).decode("utf-8", "replace"), "truncated": True}

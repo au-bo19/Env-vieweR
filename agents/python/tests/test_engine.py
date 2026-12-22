@@ -759,5 +759,631 @@ class Jobs(unittest.TestCase):
         self.assertEqual(e.exception.code, "UNSUPPORTED")
 
 
+@unittest.skipUnless(HAS["numpy"] and HAS["pyarrow"], "needs numpy and pyarrow")
+class ArrowMemory(unittest.TestCase):
+    """Arrow columns in chunks (parquet files, concat): no copy before the memory check, and the check counts
+    the copies of the job."""
+
+    def table(self, n, sizes=(50_000,)):
+        """(the table in chunks, the same table in one chunk). The chunks have different dictionaries."""
+        import pyarrow as pa
+        g = Gen(11)
+        h = [g.below(1 << 30) for _ in range(n)]
+        data = {
+            "s": pa.array([None if x % 13 == 0 else f"text {x % 5000}" for x in h]),
+            "i": pa.array([None if x % 11 == 0 else x % 1000 for x in h], pa.int64()),
+            "f": pa.array([x / 7 for x in h], pa.float64()),
+            "b": pa.array([None if x % 7 == 0 else x % 2 == 0 for x in h], pa.bool_()),
+            "t": pa.array([x % 86400 for x in h], pa.time32("s")),
+            "d": pa.array([(x % 1000) * 86400000 for x in h], pa.date64()),
+        }
+        cat = [None if x % 17 == 0 else f"level {x % 9}" for x in h]
+        bounds, k = [0], 0
+        while bounds[-1] < n:
+            bounds.append(min(n, bounds[-1] + sizes[k % len(sizes)]))
+            k += 1
+        cut = {c: pa.chunked_array([v.slice(a, b - a) for a, b in zip(bounds, bounds[1:])]) for c, v in data.items()}
+        cut["c"] = pa.chunked_array([pa.array(cat[a:b], pa.string()).dictionary_encode() for a, b in zip(bounds, bounds[1:]) if b > a])
+        return pa.table(cut), pa.table({**data, "c": pa.array(cat).dictionary_encode()})
+
+    def open(self, **ns):
+        svc = Service(lambda: ns)
+        return svc, {k: call(svc, "open_view", {"path": [{"name": k}]})["view_id"] for k in ns}
+
+    def test_chunked_columns_give_the_results_of_one_chunk(self):
+        n = 9000
+        many, one = self.table(n, (1, 0, 700, 3000, 64))
+        svc, ids = self.open(many=many, one=one)
+        names = many.schema.names
+        filters = [
+            ([], {"text": "42"}), ([], {"text": "LEVEL 3"}), ([{"col": 0, "op": "contains", "text": "xt 1"}], None),
+            ([{"col": 0, "op": "contains", "text": "xt 1"}, {"col": 1, "op": "range", "max": 500}], None),  # narrower
+            ([{"col": 0, "op": "is_missing"}], None), ([{"col": 0, "op": "in", "values": ["text 7", None]}], None),
+            ([{"col": 0, "op": "regex", "text": "1.3$"}], None),
+            ([{"col": 1, "op": "range", "min": 10, "max": 400, "include_missing": True}], None),
+            ([{"col": 3, "op": "is_true"}], None), ([{"col": 6, "op": "in", "values": ["level 1", None]}], None),
+            ([{"col": 6, "op": "is_missing"}, {"col": 3, "op": "not_missing"}], None),
+        ]
+        for keys in [[K(c, desc)] for c in range(len(names)) for desc in (False, True)] + [[K(6), K(1, True), K(0)]]:
+            got = {}
+            for k, vid in ids.items():
+                call(svc, "set_filter", {"view_id": vid, "filters": []})
+                call(svc, "set_sort", {"view_id": vid, "keys": keys})
+                got[k] = visible_rows(svc, vid, n)
+            self.assertEqual(got["many"], got["one"], keys)
+        for f, s in filters:
+            got = {}
+            for k, vid in ids.items():
+                p = {"view_id": vid, "filters": f}
+                call(svc, "set_filter", {**p, "search": s} if s else p)
+                got[k] = visible_rows(svc, vid, svc.views.views[vid].state.nvisible)
+            self.assertEqual(got["many"], got["one"], (f, s))
+            self.assertGreater(len(got["one"]), 0, (f, s))
+        for c, kind in [(0, "levels"), (1, "range"), (2, "range"), (3, "levels"), (4, "range"), (5, "range"), (6, "levels")]:
+            got = {k: call(svc, "column_profile", {"view_id": vid, "col": c, "kind": kind}) for k, vid in ids.items()}
+            if c == 6:  # the order of the levels depends on the dictionaries
+                got = {k: {x["value"]: x["count"] for x in r["levels"]} for k, r in got.items()}
+            elif c == 0:
+                got = {k: (r["complete"], r["missing"] if r["complete"] else 0) for k, r in got.items()}
+            self.assertEqual(got["many"], got["one"], names[c])
+
+    def test_nothing_large_is_allocated_before_the_memory_check(self):
+        import tracemalloc
+        import pyarrow as pa
+        n = 200_000
+        many, one = self.table(n)
+        svc, ids = self.open(many=many, one=one)
+        seen = []
+        real = cost.check_memory
+
+        def check(needed, verb="This"):
+            seen.append((needed, pa.total_allocated_bytes() - a0, tracemalloc.get_traced_memory()[1] - t0))
+            raise cost.too_large(needed, 0, verb)
+
+        cost.check_memory = check
+        tracemalloc.start()
+        try:
+            for vid in ids.values():
+                for method, p in [("set_sort", {"keys": [K(c)]}) for c in range(7)] + [
+                        ("set_filter", {"filters": [], "search": {"text": "42"}}),
+                        ("set_filter", {"filters": [{"col": 0, "op": "regex", "text": "4.$"}]})]:
+                    a0 = pa.total_allocated_bytes()
+                    tracemalloc.reset_peak()
+                    t0 = tracemalloc.get_traced_memory()[0]
+                    before = len(seen)
+                    with self.assertRaises(ProtoError) as e:
+                        call(svc, method, {"view_id": vid, **p})
+                    self.assertEqual(e.exception.code, "TOO_LARGE")
+                    self.assertEqual(len(seen), before + 1)
+                    needed, arrow, python = seen[-1]
+                    self.assertLess(arrow + python, 100_000, (method, p))  # one byte for each row is 200 kB
+                    self.assertGreaterEqual(needed, 7 * n)
+        finally:
+            tracemalloc.stop()
+            cost.check_memory = real
+
+    def test_the_copy_for_a_sort_is_in_the_estimate(self):
+        from varpane_agent.engine import memory
+        n = 100_000
+        many, one = self.table(n)
+        svc, ids = self.open(many=many, one=one)
+        old, cols = memory.available, {}
+        room = [0]
+        memory.available = lambda: {"total": 8 << 30, "available": (1 << 30) + room[0], "source": "test", "details": {}}
+        try:
+            for k, vid in ids.items():
+                with self.assertRaises(ProtoError) as e:
+                    call(svc, "set_sort", {"view_id": vid, "keys": [K(0)]})
+                cols[k] = e.exception.detail["needed_bytes"]
+            size = many.column(0).nbytes
+            self.assertGreaterEqual(cols["many"] - cols["one"], size)
+            room[0] = cols["one"] + size // 2  # sufficient for the sort, but not for the copy
+            call(svc, "set_sort", {"view_id": ids["one"], "keys": [K(0)]})
+            with self.assertRaises(ProtoError) as e:
+                call(svc, "set_sort", {"view_id": ids["many"], "keys": [K(0)]})
+            self.assertEqual(e.exception.code, "TOO_LARGE")
+        finally:
+            memory.available = old
+
+    def test_a_filter_does_not_copy_a_chunked_string_column(self):
+        import pyarrow as pa
+        n = 300_000
+        t = pa.table({"s": pa.chunked_array([pa.array([f"{i:0100d}" for i in range(a, a + 100_000)]) for a in range(0, n, 100_000)])})
+        svc, ids = self.open(t=t)
+        pool = pa.proxy_memory_pool(pa.default_memory_pool())
+        old = pa.default_memory_pool()
+        pa.set_memory_pool(pool)
+        try:
+            r = call(svc, "set_filter", {"view_id": ids["t"], "filters": [], "search": {"text": "77"}})
+        finally:
+            pa.set_memory_pool(old)
+        self.assertGreater(r["nrows_visible"], 0)
+        self.assertLess(pool.max_memory(), t.nbytes / 10)
+
+    def test_strings_above_the_32_bit_offsets(self):
+        """Arrow cannot join `string` chunks above 2 GB. (The limit is lower here.)"""
+        import pyarrow as pa
+        vals = [f"v{(i * 7919) % 5000:05d}" for i in range(5000)]
+        t = pa.table({"s": pa.chunked_array([vals[:2000], vals[2000:]], pa.string())})
+        svc, ids = self.open(t=t)
+        old, real = ec.OFFSET32_MAX, pa.concat_arrays
+        ec.OFFSET32_MAX = 20_000
+
+        def concat(arrays, *a, **k):
+            arrays = list(arrays)
+            if pa.types.is_string(arrays[0].type) and sum(x.nbytes for x in arrays) > ec.OFFSET32_MAX:
+                raise pa.ArrowInvalid("offset overflow while concatenating arrays")
+            return real(arrays, *a, **k)
+        pa.concat_arrays = concat
+        try:
+            call(svc, "set_sort", {"view_id": ids["t"], "keys": [K(0)]})
+        finally:
+            ec.OFFSET32_MAX, pa.concat_arrays = old, real
+        self.assertEqual([vals[r] for r in visible_rows(svc, ids["t"], 5000)], sorted(vals))
+
+
+def strings(vals):
+    import pandas as pd
+    return pd.Series(vals, dtype=object)  # pandas 3 changes a list or an object array to `str`
+
+
+@unittest.skipUnless(HAS["numpy"] and HAS["pandas"], "needs pandas")
+class ReplacedColumns(unittest.TestCase):
+    """The view keeps the converted object strings and the profiles only while the column has the same values."""
+
+    def setUp(self):
+        import pandas as pd
+        self.df = pd.DataFrame({"s": strings(["b", "a", "c"]), "n": [1, 2, 3], "o": strings(["x", "y", "z"])})
+        self.ns = {"df": self.df}
+        self.svc = Service(lambda: self.ns)
+        self.vid = call(self.svc, "open_view", {"path": [{"name": "df"}]})["view_id"]
+        self.view = self.svc.views.views[self.vid]
+
+    def shown(self, desc=False):
+        call(self.svc, "set_sort", {"view_id": self.vid, "keys": [K(0, desc)]})
+        return [self.df["s"].iloc[r] for r in visible_rows(self.svc, self.vid, len(self.df))]
+
+    def test_a_sort_after_a_replacement_uses_the_new_strings(self):
+        self.assertEqual(self.shown(), ["a", "b", "c"])
+        kept = self.view.converted[0]
+        self.df["n"] = [4, 5, 6]
+        self.assertEqual(self.shown(True), ["c", "b", "a"])
+        self.assertIs(self.view.converted[0], kept, "the same strings: one conversion")
+        for new in (["c", "z", "b"], ["m", "l", "k"], ["q", "r", "p"]):
+            self.df["s"] = strings(new)
+            self.assertEqual(self.shown(), sorted(new))
+        self.assertIsNot(self.view.converted[0], kept)
+
+    def test_a_filter_after_a_replacement_uses_the_new_strings(self):
+        f = {"view_id": self.vid, "filters": [{"col": 0, "op": "in", "values": ["b"]}]}
+        call(self.svc, "set_filter", f)
+        call(self.svc, "set_filter", {"view_id": self.vid, "filters": []})
+        self.df["s"] = strings(["c", "z", "b"])
+        call(self.svc, "set_filter", f)
+        self.assertEqual(visible_rows(self.svc, self.vid, 1), [2])
+
+    def test_a_profile_after_a_command_uses_the_new_values(self):
+        def profile(c, kind):
+            return call(self.svc, "column_profile", {"view_id": self.vid, "col": c, "kind": kind})
+        self.assertEqual(profile(1, "range")["max"], "3")
+        first = profile(0, "levels")
+        self.assertIs(profile(0, "levels"), first, "no command: the same profile")
+        self.df["s"] = strings(["c", "z", "b"])
+        self.df["n"] = [7, 8, 9]
+        self.svc.generation += 1  # the command
+        self.assertEqual([x["value"] for x in profile(0, "levels")["levels"]], ["b", "c", "z"])
+        self.assertEqual(profile(1, "range")["max"], "9")
+
+    def test_the_conversion_does_not_keep_the_old_column(self):
+        import gc
+        import weakref
+        self.shown()
+        origin = self.view.converted[0][0][0]
+        self.assertIsInstance(origin, weakref.ref)
+        self.df["s"] = strings(["c", "z", "b"])
+        self.df["o"] = 1
+        gc.collect()
+        self.assertIsNone(origin())
+
+    def test_index_levels_are_converted_one_time(self):
+        import pandas as pd
+        self.df = self.ns["df"] = pd.DataFrame({"n": [1, 2, 3]}, index=pd.MultiIndex.from_arrays(
+            [strings(["b", "a", "c"]), np.array([1, 2, 3])], names=["k", "j"]))
+        vid = call(self.svc, "open_view", {"path": [{"name": "df"}]})["view_id"]
+        view = self.svc.views.views[vid]
+        call(self.svc, "set_sort", {"view_id": vid, "keys": [K(0)]})
+        kept = dict(view.converted)
+        call(self.svc, "set_sort", {"view_id": vid, "keys": [K(0, True)]})
+        self.assertEqual(visible_rows(self.svc, vid, 3), [2, 0, 1])
+        for c, x in kept.items():
+            self.assertIs(view.converted[c], x)
+
+
+@unittest.skipUnless(HAS["numpy"], "needs numpy")
+class ConvertedNumpyColumns(unittest.TestCase):
+    """Columns that the job converts: datetimes in units that the protocol does not have, and MultiIndex levels."""
+
+    def open(self, obj):
+        self.svc = Service(lambda: {"x": obj})
+        self.vid = call(self.svc, "open_view", {"path": [{"name": "x"}]})["view_id"]
+
+    def sort(self, col, n, **k):
+        call(self.svc, "set_sort", {"view_id": self.vid, "keys": [K(col, **k)]})
+        return visible_rows(self.svc, self.vid, n)
+
+    def filter(self, *filters, search=None):
+        p = {"view_id": self.vid, "filters": list(filters)}
+        r = call(self.svc, "set_filter", {**p, "search": {"text": search}} if search else p)
+        return visible_rows(self.svc, self.vid, r["nrows_visible"])
+
+    def test_datetime_units(self):
+        text = ["3000-01-01", "NaT", "1500-01-01", "2024-02-01", "1970-01-01"]
+        for unit, lt in [("Y", "date"), ("M", "date"), ("W", "date"), ("D", "date"), ("h", "datetime"), ("m", "datetime"), ("25s", "datetime")]:
+            with self.subTest(unit):
+                a = np.array(text, "M8[D]").astype(f"M8[{unit}]")
+                self.open(a)
+                per = 1 if lt == "date" else 86400
+                days = a.astype("M8[D]").astype("i8").tolist()
+                self.assertEqual(self.sort(0, 5), [2, 4, 3, 0, 1])
+                self.assertEqual(self.sort(0, 5, desc=True, nl=False), [1, 0, 3, 4, 2])
+                call(self.svc, "set_sort", {"view_id": self.vid, "keys": []})
+                p = call(self.svc, "column_profile", {"view_id": self.vid, "col": 0, "kind": "range"})
+                bound = int if lt == "date" else str
+                self.assertEqual((p["min"], p["max"], p["missing"]), (bound(days[2] * per), bound(days[0] * per), 1))
+                self.assertEqual(self.filter({"col": 0, "op": "range", "min": 1, "max": days[0] * per}), [0, 3])
+                self.assertEqual(self.filter({"col": 0, "op": "is_missing"}), [1])
+                self.assertEqual(self.filter(search=str(a[0].astype("M8[D]"))), [0])
+
+    def test_durations(self):
+        self.open(np.array([300_000, "NaT", -1, 5], "m8[D]"))
+        self.assertEqual(self.sort(0, 4), [2, 3, 0, 1])
+        self.assertEqual(self.filter({"col": 0, "op": "range", "min": str(300_000 * 86400)}), [0])
+
+    def test_datetimes_are_converted_in_the_job(self):
+        import tracemalloc
+        n = 200_000
+        seen = []
+        real = cost.check_memory
+
+        def check(needed, verb="This"):
+            seen.append((needed, tracemalloc.get_traced_memory()[1] - t0))
+            raise cost.too_large(needed, 0, verb)
+
+        cost.check_memory = check
+        tracemalloc.start()
+        try:
+            for dtype in ("M8[D]", "M8[h]"):  # the same data: without and with a conversion
+                self.open(np.arange(n, dtype=np.int64).view(dtype))
+                tracemalloc.reset_peak()
+                t0 = tracemalloc.get_traced_memory()[0]
+                with self.assertRaises(ProtoError):
+                    self.sort(0, n)
+        finally:
+            tracemalloc.stop()
+            cost.check_memory = real
+        self.assertGreaterEqual(seen[1][0] - seen[0][0], 8 * n)
+        self.assertLess(max(x[1] for x in seen), 100_000)
+
+    @unittest.skipUnless(HAS["pandas"], "needs pandas")
+    def test_multiindex_levels_with_missing_values(self):
+        import pandas as pd
+        big = 2 ** 53
+        mi = pd.MultiIndex(levels=[[big, big + 1, big + 2], [False, True], [0.5, 1.5]],
+                           codes=[[2, 1, -1, 0, 1], [1, -1, 0, 1, 0], [-1, 0, 1, 1, 0]])
+        self.open(pd.DataFrame({"v": range(5)}, index=mi))
+        self.assertEqual(self.sort(0, 5), [3, 1, 4, 0, 2])
+        self.assertEqual(self.sort(1, 5, desc=True), [0, 3, 2, 4, 1])
+        self.assertEqual(self.sort(2, 5, nl=False), [0, 1, 4, 2, 3])
+        call(self.svc, "set_sort", {"view_id": self.vid, "keys": []})
+        self.assertEqual(self.filter({"col": 0, "op": "range", "min": str(big + 1), "max": str(big + 1)}), [1, 4])
+        self.assertEqual(self.filter({"col": 0, "op": "in", "values": [str(big + 2), None]}), [0, 2])
+        self.assertEqual(self.filter(search=str(big + 1)), [1, 4])
+        for c in range(3):
+            self.assertEqual(self.filter({"col": c, "op": "is_missing"}), [[2], [1], [0]][c])
+        self.assertEqual(self.filter({"col": 1, "op": "is_false"}), [2, 4])
+        profile = lambda c, kind: call(self.svc, "column_profile", {"view_id": self.vid, "col": c, "kind": kind})  # noqa: E731
+        self.assertEqual(profile(0, "range"), {"kind": "range", "min": str(big), "max": str(big + 2), "missing": 1})
+        self.assertEqual(profile(1, "levels")["missing"], 1)
+        self.assertEqual(profile(2, "range"), {"kind": "range", "min": 0.5, "max": 1.5, "missing": 1, "nan": 0})
+
+
+# ---- regular expressions with `re`, and number queries ------------------------------------------------
+
+class RegexLimits(unittest.TestCase):
+    """Python `re` holds the GIL during a match and backtracks: no pattern can stop the session of the user."""
+
+    SAFE = [r"^abc.*\d+$", "foo|bar", r"[a-z]+@[a-z]+\.com", "(ab)+", r"\d+$", ".*x", "foo.*bar", "foo.*bar.*baz", r"^(\d{1,3}\.){3}\d{1,3}$",
+            r"(\w+\s+)*\w+$", '("[^"]*",)*x', "([^a]+a)*$", "(foo|foobar)+x", r"^[\w.]+@[\w.]+\.\w+$", r"\bfoo\b", r"(-?\d+(\.\d+)?,)*z",
+            "(?=.*x).*y", r"(\w)\1", "(?i:a+)b", "a{0,5000}b", "", "^$", "é+x", r"[^\W\d]+ "]
+    DANGEROUS = ["(a+)+$", "(a*)*b", "(a|a)*b", "(a|b|ab)*c", r"(\w+\s?)*$", "(x.*){10}", r"(\d+|\d+x)+$", "(k+K)+$", r"([\w-]+)*!", r"(\d+\w)+$",
+                 "(?:a?){30}a{30}", r"^(([a-z])+.)+[A-Z]([a-z])+$", "(k+[\u212a])+$", r"(?=(a+)+$)", ".*.*.*.*.*.*x", r"(.*)(\1+)+$"]
+
+    def setUp(self):
+        from unittest import mock
+        from varpane_agent.engine import filters
+        self.f = filters
+        for name in ("pa_mod", "pl_mod"):  # as in a session that did not load them
+            p = mock.patch.object(filters, name, lambda: None)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def pred(self, text, vals, levels=None, cs=False, check=None):
+        lt = "string" if levels is None else "categorical"
+        col = ec.PyCol(column_info("s", lt, lt, True), vals, levels)
+        return self.f.py_predicate({0: col}, [{"col": 0, "op": "regex", "text": text, "case_sensitive": cs}], None, {}, check)
+
+    def refused(self, fn):
+        with self.assertRaises(ProtoError) as e:
+            fn()
+        self.assertEqual(e.exception.code, "BAD_REQUEST")
+        self.assertTrue(e.exception.message.startswith("Invalid regular expression: "), e.exception.message)
+        self.assertLessEqual(len(e.exception.message), 200)  # errorText.ts shows it only up to this length
+
+    def test_the_analysis_of_patterns(self):
+        for t in self.SAFE:
+            with self.subTest(safe=t):
+                self.f.check_pattern(t, False)
+        for t in self.DANGEROUS + ["(", "x*" * 30 + "y", "(" * 50 + "a+" + ")+" * 50]:
+            with self.subTest(dangerous=t[:40]):
+                self.refused(lambda: self.f.check_pattern(t, False))
+        self.f.check_pattern("(k+K)+$", True)
+
+    def test_no_match_stops_another_thread(self):
+        worst, stop = [0.0], threading.Event()
+
+        def watch():
+            last = time.perf_counter()
+            while not stop.wait(0.001):
+                now = time.perf_counter()
+                worst[0], last = max(worst[0], now - last), now
+        t = threading.Thread(target=watch)
+        t.start()
+        try:
+            self.refused(lambda: self.pred("(a+)+$", [0], ["a" * 26 + "!"])(0))
+            self.refused(lambda: self.pred(".*.*x", ["a" * 4000])(0))
+            self.assertFalse(self.pred(".*x", ["a" * 5000])(0))
+            self.assertFalse(self.pred(r"^a.*\d+$", ["a" + "1" * 1500 + "x"])(0))
+        finally:
+            stop.set()
+            t.join()
+        self.assertLess(worst[0], 1.5)
+
+    def test_a_long_text(self):
+        long = "a" * 20000
+        self.assertTrue(self.pred(r"a\b.*x$", [long + " " + long + "x"])(0), "the same result position by position")
+        self.assertFalse(self.pred("^b|a^", [long])(0))
+        calls = []
+
+        def check():
+            calls.append(1)
+            if len(calls) == 3:
+                raise jobs.Cancelled()
+        with self.assertRaises(jobs.Cancelled):
+            self.pred(".*x", [long], check=check)(0)
+
+    def test_strings_and_levels(self):
+        texts = ["Abc", "xbc", "", "é1"]
+        for t, want in (("^a", [0]), ("[bx]c$", [0, 1]), (r"\w\d", [3]), ("^$", [2])):
+            p, q = self.pred(t, texts + [None]), self.pred(t, [3, 2, 1, 0, None], texts)
+            self.assertEqual([r for r in range(5) if p(r)], want)
+            self.assertEqual([r for r in range(5) if q(r)], sorted(3 - r for r in want))
+
+    @unittest.skipUnless(HAS["numpy"], "numpy is not installed")
+    def test_cancel_stops_the_levels(self):
+        levels = ["a" * 1500 + str(i) for i in range(200)]
+        col = ec.CatCol(column_info("c", "categorical", "cat", True), np.arange(200, dtype=np.int32), levels)
+        job, seen = Job("t"), []
+        real = job.check
+
+        def check():
+            seen.append(1)
+            if len(seen) == 3:
+                job.cancel()
+            real()
+        job.check = check
+        plan = self.f.compile_plan({0: col}, [{"col": 0, "op": "regex", "text": ".*x"}], None, {})
+        with self.assertRaises(jobs.Cancelled):
+            self.f.evaluate(job, plan, 200)
+        self.assertEqual(len(seen), 3)
+
+    def test_a_loaded_library_does_the_work(self):
+        from unittest import mock
+        texts = ["a" * 40 + "!", "Foo", "\ud800x", "é"]
+        for lib in ("pyarrow", "polars"):
+            if not HAS[lib]:
+                continue
+            m = __import__(lib)
+            with self.subTest(lib=lib), mock.patch.object(self.f, {"pyarrow": "pa_mod", "polars": "pl_mod"}[lib], lambda m=m: m):
+                p = self.pred("(a+)+$", texts + [None])
+                self.assertEqual([p(r) for r in range(5)], [False] * 5)
+                q = self.pred("^foo|x$", [1, 2, None, 0], texts)
+                self.assertEqual([q(r) for r in range(4)], [True, True, False, False])
+                self.refused(lambda: self.pred("(?=a)a", texts))
+                if HAS["numpy"]:
+                    col = ec.CatCol(column_info("c", "categorical", "cat", True), np.array([3, 1, -1, 0], np.int32), texts)
+                    plan = self.f.compile_plan({0: col}, [{"col": 0, "op": "regex", "text": "FOO|a!$"}], None, {})
+                    mask, count = self.f.evaluate(Job("t"), plan, 4)
+                    self.assertEqual((np.unpackbits(mask, bitorder="little")[:4].tolist(), count), ([0, 1, 0, 1], 2))
+
+    def service(self, **ns):
+        """A Service without pyarrow and polars (refer to setUp), with a view of the table `t`."""
+        from unittest import mock
+        from varpane_agent.engine import viewjobs
+        p = mock.patch.object(viewjobs, "pa_mod", lambda: None)
+        p.start()
+        self.addCleanup(p.stop)
+        svc = Service(lambda: ns)
+        return svc, call(svc, "open_view", {"path": [{"name": "t"}]})["view_id"]
+
+    @unittest.skipUnless(HAS["pandas"], "needs pandas")
+    def test_a_filter_on_long_texts_has_no_time_limit(self):
+        import pandas as pd
+        from unittest import mock
+        svc, vid = self.service(t=pd.DataFrame({"s": pd.Series(["a" * 30_000, "a" * 5000 + "x"], dtype=object)}))
+        f = {"view_id": vid, "filters": [{"col": 0, "op": "regex", "text": ".*x"}]}
+        with mock.patch.object(self.f, "RE_VALUE_S", 0.0):  # each time limit would fail at once
+            self.assertEqual(call(svc, "set_filter", f)["nrows_visible"], 1)
+
+    @unittest.skipUnless(HAS["pandas"], "needs pandas")
+    def test_cancel_stops_a_filter_in_a_long_text(self):
+        import pandas as pd
+        svc, vid = self.service(t=pd.DataFrame({"s": pd.Series(["a" * 100_000] * 16, dtype=object)}))
+        svc.ctx = ctx = ReqCtx(7)
+        self.assertIs(svc.handle("set_filter", {"view_id": vid, "filters": [{"col": 0, "op": "regex", "text": ".*x"}]}), DEFERRED)
+        time.sleep(0.3)
+        self.assertFalse(ctx.replies)
+        t0 = time.monotonic()
+        svc.views.views[vid].job.cancel()
+        while not ctx.replies and time.monotonic() - t0 < 60:
+            time.sleep(0.002)
+        self.assertEqual(ctx.replies[0][1].code, "CANCELLED")
+        self.assertLess(time.monotonic() - t0, 3)  # the 16 rows together need about 60 s
+
+    @unittest.skipUnless(HAS["pandas"], "needs pandas")
+    def test_the_dialect_on_a_categorical(self):
+        import pandas as pd
+        from unittest import mock
+        svc, vid = self.service(t=pd.DataFrame({"c": pd.Categorical(["é", "1", "b"])}))
+        f = {"view_id": vid, "filters": [{"col": 0, "op": "regex", "text": r"^\pL$"}]}
+        svc.ctx = ReqCtx(8)
+        self.refused(lambda: svc.handle("set_filter", f))  # at once, not from the job
+        for lib in ("pyarrow", "polars"):
+            if HAS[lib]:
+                m = __import__(lib)
+                with self.subTest(lib=lib), mock.patch.object(self.f, {"pyarrow": "pa_mod", "polars": "pl_mod"}[lib], lambda m=m: m):
+                    r = call(svc, "set_filter", f)
+                    self.assertEqual(visible_rows(svc, vid, r["nrows_visible"]), [0, 2])
+
+    def test_number_queries_with_large_exponents(self):
+        q = self.f.parse_number_query
+        for text, value, i, half in (("1e-400", 0.0, 0, 0.0), ("1e-999999999", 0.0, 0, 0.0), ("1e-" + "9" * 5000, 0.0, 0, 0.0),
+                                     ("1e-308", 1e-308, None, 0.5 / 10 ** 308), ("0e999999999", 0.0, 0, 0.5), ("1.5e1", 15.0, 15, 0.5),
+                                     ("3.14", 3.14, None, 0.005)):
+            with self.subTest(text=text[:20]):
+                n = q(text)
+                self.assertEqual((n.q, n.int, n.half), (value, i, half))
+        self.assertIsNone(q("1e999999999"))
+
+    # Bounds as the webview sends them, with their exact values: infinite, past 64 bits, fractional
+    BOUNDS = [None, "Infinity", "-Infinity", "1e309", "-1e309", 0, 1, "-1", 0.5, -0.5, 0.1, -0.1, "0.1", 126.5, 127, "127.5", -128.5, 255, 255.5,
+              32767.5, 65535, 2 ** 31 - 1, "2147483647.5", "4294967295", 16777217, 1e39, -1e39, 1e300, -1e300, 1e-50, -1e-50, 3.4028235677973366e38,
+              "9007199254740993", "9223372036854775807", "9223372036854775808", "-9223372036854775808", "-9223372036854775809", 2.0 ** 63,
+              "18446744073709551615", "18446744073709551616", "1" + "0" * 400, "-1" + "0" * 5000]
+
+    @staticmethod
+    def exact(x, is_float):
+        """A bound as a Fraction, or an infinite float. The reference reads the bounds of a float column as float64."""
+        from fractions import Fraction
+        if isinstance(x, str) and ("Inf" in x or "e309" in x or len(x) > 4000):
+            return -math.inf if x[0] == "-" else math.inf
+        f = Fraction(x)
+        if not is_float:
+            return f
+        try:
+            return Fraction(float(f))
+        except OverflowError:
+            return math.inf if f > 0 else -math.inf
+
+    def ranges(self, make, vals, is_float, bounds=None):
+        """Compares each pair of bounds with an exact calculation."""
+        from fractions import Fraction
+        exact = [x if x is None or x != x or abs(x) == math.inf else Fraction(x) for x in vals]
+        bounds = bounds or self.BOUNDS
+        for lo in bounds:
+            for hi in bounds:
+                a = -math.inf if lo is None else self.exact(lo, is_float)
+                b = math.inf if hi is None else self.exact(hi, is_float)
+                for wm in (False, True):
+                    want = [r for r, x in enumerate(exact) if (wm if x is None else x == x and a <= x <= b)]
+                    got = make({"col": 0, "op": "range", "min": lo, "max": hi, "include_missing": wm})
+                    if got != want:
+                        self.fail(f"{str(lo)[:30]} to {str(hi)[:30]}, missing {wm}: {got}, expected {want}")
+
+    def test_range_bounds_are_exact_without_numpy(self):
+        for lt, vals in (("int64", [None, -2 ** 63, -1, 0, 1, 127, 2 ** 53 + 1, 2 ** 63 - 1]), ("uint64", [0, 1, 2 ** 64 - 1]),
+                         ("float64", [None, math.nan, math.inf, -math.inf, 0.1, 0.0, 1e300, 2.0 ** 53])):
+            cols = {0: ec.PyCol(column_info("x", lt, lt, True), vals)}
+            with self.subTest(type=lt):
+                self.ranges(lambda f: [r for r in range(len(vals)) if py_predicate(cols, [f], None, {})(r)], vals, lt == "float64")
+
+    @unittest.skipUnless(HAS["numpy"], "numpy is not installed")
+    def test_range_bounds_are_exact(self):
+        def rows(col):
+            def go(f):
+                mask, _ = self.f.evaluate(Job("t"), self.f.compile_plan({0: col}, [f], None, {}), col.n)
+                return np.flatnonzero(np.unpackbits(mask, bitorder="little")[:col.n]).tolist()
+            return go
+        for lt in ("int8", "int16", "int32", "int64", "uint8", "uint16", "uint32", "uint64"):
+            i = np.iinfo(lt)
+            vals = sorted({i.min, i.min + 1, 0, 1, 100, i.max - 1, i.max})
+            for valid in (None, np.arange(len(vals)) != 1):
+                col = ec.NumCol(column_info("x", lt, lt, True), np.array(vals, lt), valid)
+                with self.subTest(type=lt, nullable=valid is not None):
+                    self.ranges(rows(col), [None if valid is not None and r == 1 else x for r, x in enumerate(vals)], False)
+        for lt in ("float32", "float64"):
+            f = np.finfo(lt)
+            arr = np.array([math.nan, math.inf, -math.inf, 0.1, -0.1, 0.5, 0, 1, f.max, f.min, 2 ** 24, 2 ** 24 + 2, 2.0 ** 63, f.tiny], lt)
+            with self.subTest(type=lt):
+                self.ranges(rows(ec.NumCol(column_info("x", lt, lt, True), arr)), [float(x) for x in arr], True)
+
+    @unittest.skipUnless(HAS["numpy"], "numpy is not installed")
+    def test_the_search_on_float32_is_exact(self):
+        x = np.float32(3.145)
+        arr = np.array([x, np.nextafter(x, np.float32(4)), np.nextafter(x, np.float32(0)), 3.135, 3.14, 16777216, 16777218, math.inf, math.nan, 0], np.float32)
+        cols = {0: ec.NumCol(column_info("x", "float32", "float32", True), arr)}
+        for text in ("3.14", "3.1", "3.145", "16777217", "16777216.5", "0", "1e-400", "1e300", "3.1350000001"):
+            q = self.f.parse_number_query(text)
+            want = [r for r, v in enumerate(arr.tolist()) if q.q - q.half <= v < q.q + q.half]
+            mask, _ = self.f.evaluate(Job("t"), self.f.compile_plan({}, [], {"text": text}, cols), len(arr))
+            with self.subTest(text=text):
+                self.assertEqual(np.flatnonzero(np.unpackbits(mask, bitorder="little")[:len(arr)]).tolist(), want)
+
+    @unittest.skipUnless(HAS["pandas"] or HAS["polars"], "needs pandas or polars")
+    def test_infinite_bounds_on_tables(self):
+        ns, t = {}, np.array([0, 1, 2], "datetime64[ns]")
+        if HAS["pandas"]:
+            import pandas as pd
+            ns["pandas"] = pd.DataFrame({"i": [1, 2, 3], "n": pd.array([1, None, 3], "Int64"), "u": np.arange(3, dtype=np.uint8),
+                                         "t": t, "d": t - t[0], "f": np.arange(3, dtype=np.float32)})
+        if HAS["polars"]:
+            import datetime
+            import polars as pl
+            day = datetime.date(2024, 1, 1)
+            ns["polars"] = pl.DataFrame({"i": [1, 2, 3], "n": [1, None, 3], "day": [day] * 3, "t": [datetime.datetime(2024, 1, 1)] * 3,
+                                         "d": [datetime.timedelta(1)] * 3, "time": [datetime.time(1)] * 3})
+        svc = Service(lambda: ns)
+        for name in ns:
+            view = call(svc, "open_view", {"path": [{"name": name}]})
+            for c, info in enumerate(view["columns"]):
+                if info["logical_type"] not in self.f.RANGE_TYPES:
+                    continue
+                full = 2 if info["name"] == "n" else 3
+                for lo, hi, want in (("Infinity", None, 0), ("1e309", None, 0), (None, "-Infinity", 0), ("-Infinity", "Infinity", full), ("Infinity", "-Infinity", 0)):
+                    with self.subTest(table=name, column=info["name"], lo=lo, hi=hi):
+                        r = call(svc, "set_filter", {"view_id": view["view_id"], "filters": [{"col": c, "op": "range", "min": lo, "max": hi}]})
+                        self.assertEqual(r["nrows_visible"], want)
+
+    @unittest.skipUnless(HAS["numpy"], "numpy is not installed")
+    def test_a_range_without_bounds_removes_nan(self):
+        vals = [1.0, math.nan, math.inf, 2.0]
+        tables = {"numpy": np.array(vals)[:, None]}
+        if HAS["pandas"]:
+            import pandas as pd
+            tables["pandas"] = pd.DataFrame({"x": vals})
+        if HAS["polars"]:
+            import polars as pl
+            tables["polars"] = pl.DataFrame({"x": vals})
+        if HAS["pyarrow"]:
+            import pyarrow as pa
+            tables["pyarrow"] = pa.table({"x": pa.array(vals, from_pandas=False)})
+        svc = Service(lambda: tables)
+        for name in tables:
+            for extra in ({}, {"min": None, "max": None}):
+                with self.subTest(table=name, extra=extra):
+                    vid = call(svc, "open_view", {"path": [{"name": name}]})["view_id"]
+                    r = call(svc, "set_filter", {"view_id": vid, "filters": [dict({"col": 0, "op": "range"}, **extra)]})
+                    self.assertEqual(visible_rows(svc, vid, r["nrows_visible"]), [0, 2, 3])
+
+
 if __name__ == "__main__":
     unittest.main()

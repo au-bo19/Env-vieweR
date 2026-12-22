@@ -1,6 +1,6 @@
 // The startup.jl line for "Env vieweR: Enable/Disable for Julia" (src/julia/startupFile.ts), on scratch files only:
 // the test never touches the real startup.jl of the user.
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -47,6 +47,78 @@ test('enable and disable on a scratch file, created with its folder when missing
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+/** Makes a symbolic link, or skips the test when Windows does not permit it. */
+function linkOrSkip(t: TestContext, target: string, link: string, type: 'file' | 'junction'): boolean {
+  try {
+    fs.symlinkSync(target, link, type);
+    return true;
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'EPERM') throw e;
+    t.skip('this account cannot create symbolic links');
+    return false;
+  }
+}
+
+function scratch(t: TestContext): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'varpane-startup-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+test('a startup.jl that is a link (also a chain of links) stays a link: its target changes', (t) => {
+  const dir = scratch(t);
+  for (const d of ['config', 'dotfiles', 'real']) fs.mkdirSync(path.join(dir, d));
+  const real = path.join(dir, 'real', 'startup.jl');
+  const middle = path.join(dir, 'dotfiles', 'startup.jl');
+  const file = path.join(dir, 'config', 'startup.jl');
+  fs.writeFileSync(real, 'using Revise\n');
+  if (!linkOrSkip(t, path.join('..', 'real', 'startup.jl'), middle, 'file')) return;
+  fs.symlinkSync(middle, file, 'file');
+  assert.equal(enableStartup(file), true);
+  assert.ok(fs.lstatSync(file).isSymbolicLink() && fs.lstatSync(middle).isSymbolicLink());
+  assert.ok(hasLine(fs.readFileSync(real, 'utf8')));
+  assert.equal(disableStartup(file), true);
+  assert.ok(fs.lstatSync(file).isSymbolicLink());
+  assert.equal(fs.readFileSync(real, 'utf8'), 'using Revise\n');
+  for (const d of ['config', 'dotfiles', 'real']) assert.deepEqual(fs.readdirSync(path.join(dir, d)), ['startup.jl'], 'no temporary files');
+});
+
+test('a link (through a second link) to a missing file: creates the file, but not a missing folder', (t) => {
+  const dir = scratch(t);
+  fs.mkdirSync(path.join(dir, 'config'));
+  const file = path.join(dir, 'config', 'startup.jl');
+  const middle = path.join(dir, 'middle.jl');
+  const real = path.join(dir, 'dotfiles', 'startup.jl');
+  // Windows: a junction needs no privileges, and it is also a link to a missing path.
+  fs.symlinkSync(real, middle, 'junction');
+  fs.symlinkSync(middle, file, 'junction');
+  assert.throws(() => enableStartup(file), { code: 'ENOENT' });
+  assert.equal(fs.existsSync(path.join(dir, 'dotfiles')), false);
+  fs.mkdirSync(path.join(dir, 'dotfiles'));
+  assert.equal(enableStartup(file), true);
+  assert.ok(fs.lstatSync(file).isSymbolicLink() && fs.lstatSync(middle).isSymbolicLink());
+  assert.ok(hasLine(fs.readFileSync(real, 'utf8')));
+  assert.deepEqual(fs.readdirSync(path.join(dir, 'dotfiles')), ['startup.jl'], 'no temporary files');
+});
+
+test('a linked config folder stays a link', (t) => {
+  const dir = scratch(t);
+  fs.mkdirSync(path.join(dir, 'dotfiles'));
+  const config = path.join(dir, 'config');
+  fs.symlinkSync(path.join(dir, 'dotfiles'), config, 'junction');
+  assert.equal(enableStartup(path.join(config, 'startup.jl')), true);
+  assert.ok(fs.lstatSync(config).isSymbolicLink());
+  assert.deepEqual(fs.readdirSync(path.join(dir, 'dotfiles')), ['startup.jl']);
+});
+
+test('the file keeps its mode', { skip: process.platform === 'win32' && 'no POSIX modes on Windows' }, (t) => {
+  const file = path.join(scratch(t), 'startup.jl');
+  fs.writeFileSync(file, 'x = 1\n');
+  fs.chmodSync(file, 0o600);
+  assert.equal(enableStartup(file), true);
+  assert.equal(fs.statSync(file).mode & 0o7777, 0o600);
 });
 
 test('pruning the depot keeps the current and previous agent versions', () => {

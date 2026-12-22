@@ -5,7 +5,8 @@
  *
  * Display rules:
  * - integers without thousands separators (row numbers and the status bar use them);
- * - floats with up to 7 significant digits, with an exponent at 1e15 and above, and below 1e-5;
+ * - floats with up to 7 significant digits, with an exponent at 1e15 and above, and below 1e-5
+ *   (a copy and the cell popover give all digits: fmtFloatFull);
  * - missing values "NA", NaN "NaN", infinities "Inf" and "-Inf";
  * - datetimes as wall time in the zone of the column, with the fraction to the unit, omitted when zero.
  */
@@ -63,6 +64,34 @@ export function fmtFloat(x: number): string {
   const decimals = Math.min(100, Math.max(0, 7 - intDigits));
   const s = trimFraction(x.toFixed(decimals));
   return s === '-0' ? '0' : s;
+}
+
+/**
+ * The full value of a float: the shortest text that gives the same float64 back, with the exponents of fmtFloat.
+ * Whole numbers of 1e15 and above have an exponent, so that parseBound does not read their digits as a 64-bit integer.
+ */
+export function fmtFloatFull(x: number): string {
+  if (x !== x) return 'NaN';
+  if (x === Infinity) return 'Inf';
+  if (x === -Infinity) return '-Inf';
+  if (x === 0) return Object.is(x, -0) ? '-0' : '0';
+  const a = Math.abs(x);
+  return a >= 1e15 || a < 1e-5 ? x.toExponential() : String(x);
+}
+
+/**
+ * The full value of a float32: the shortest text that gives the same float32 back ("0.1", not "0.10000000149011612").
+ * Whole numbers below 1e15 have all their digits, as in the grid (123456792, not the shorter 123456790).
+ * Three powers of two (2^-96, 2^87 and 2^90) get one digit more than necessary.
+ */
+export function fmtFloat32Full(x: number): string {
+  if (!Number.isFinite(x) || (Number.isInteger(x) && Math.abs(x) < 1e15)) return fmtFloatFull(x);
+  // Normal float32 values keep all decimals of up to 6 digits, so a shorter text shows as zeros at the end of these 6.
+  for (let p = Math.abs(x) < 1.1754943508222875e-38 ? 1 : 6; p < 9; p++) {
+    const d = Number(x.toPrecision(p));
+    if (Math.fround(d) === x) return fmtFloatFull(d);
+  }
+  return fmtFloatFull(Number(x.toPrecision(9))); // 9 digits are always sufficient
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -227,6 +256,12 @@ const utf8 = new TextDecoder('utf-8');
 /** Formats cells and writes the kind of each cell to `kind`, so that it does not allocate memory for each cell. */
 export class CellFormatter {
   kind: CellKind = K_TEXT;
+  private readonly full: boolean;
+
+  /** `full`: floats with all their digits, for a copy and the cell popover. Else rounded, for the grid. */
+  constructor(full = false) {
+    this.full = full;
+  }
 
   /** The text of row `i` of a decoded page column whose metadata is `info`. */
   format(col: DecodedColumn, info: ColumnInfo | undefined, i: number): string {
@@ -268,7 +303,8 @@ export class CellFormatter {
       case 'f64': {
         const x = col.values[i] as number;
         this.kind = x !== x ? K_NAN : K_NUM;
-        return fmtFloat(x);
+        if (!this.full) return fmtFloat(x);
+        return col.encoding === 'f32' ? fmtFloat32Full(x) : fmtFloatFull(x);
       }
       default: {
         const x = col.values[i] as number;

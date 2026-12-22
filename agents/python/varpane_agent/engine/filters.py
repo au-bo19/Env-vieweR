@@ -7,7 +7,8 @@ protocol/conformance/session/reference-engine.ts):
 - in: a set of values. null matches missing values. Categoricals match by level text.
 - contains / starts_with / equals / regex on strings and categorical levels. Not case-sensitive unless
   case_sensitive is true. Missing values never match. Regular expressions use the dialect of the engine: RE2
-  for Arrow, Rust regex for polars, Python `re` for other columns. An incorrect pattern is BAD_REQUEST.
+  for Arrow, Rust regex for polars. Levels and other strings use RE2 or Rust regex when the session loaded
+  pyarrow or polars, else Python `re` with limits. An incorrect pattern is BAD_REQUEST.
 - is_missing / not_missing (NaN is not missing). is_true / is_false.
 - search: a row passes when a searchable column matches: strings and levels by substring. Numbers
   only when the full query is a number (integers must be equal, floats are rounded at the precision of the
@@ -21,9 +22,11 @@ import datetime
 import math
 import re
 import sys
+import time
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from ..errors import ProtoError, bad_request, brief
+from ..protocol import valid_text
 from .columns import ArrowStr, CatCol, ECol, NumCol, ObjStr, PolarsStr, PyCol, np_mod, pa_mod, pc_mod, pl_mod
 from .jobs import Job, spans
 
@@ -38,6 +41,8 @@ TEXT_OPS = ("contains", "starts_with", "equals", "regex")
 NUMBER_RE = re.compile(r"^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$")
 DATE_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})$")
 PER_SECOND = {"s": 1, "ms": 1000, "us": 1000000, "ns": 1000000000}
+
+MAX_DIGITS = 4000        # int() refuses more than 4300 digits
 
 Pred = Callable[[Any], Any]  # rows (slice or index array) -> bool array
 
@@ -60,10 +65,31 @@ def parse_number(x: Any) -> Optional[Any]:
     if s == "-Infinity":
         return -math.inf
     if re.fullmatch(r"[+-]?\d+", s):
-        return int(s)
+        return int(s) if len(s) <= MAX_DIGITS else float(s)
     if NUMBER_RE.match(s):
         return float(s)
     return None
+
+
+def _to_float(x: Any) -> float:
+    """The value of parse_number for a float column. An integer past the range of a float is infinite."""
+    try:
+        return float(x)
+    except OverflowError:
+        return math.inf if x > 0 else -math.inf
+
+
+def _float_bound(dtype: Any, x: float, up: bool) -> Any:
+    """The smallest value of a float dtype that is not below x (up), or the largest that is not above x. numpy
+    rounds a Python number to the nearest float32 before it compares, so that `<= 0.1` would keep float32(0.1)."""
+    np = np_mod()
+    with np.errstate(over="ignore", under="ignore"):
+        b = dtype.type(x)
+        if up and float(b) < x:
+            b = np.nextafter(b, dtype.type(math.inf))
+        elif not up and float(b) > x:
+            b = np.nextafter(b, dtype.type(-math.inf))
+    return b
 
 
 class NumberQuery:
@@ -82,18 +108,18 @@ def parse_number_query(text: str) -> Optional[NumberQuery]:
     if math.isinf(q):
         return None
     m = re.search(r"[eE]([+-]?\d+)$", s)
-    exp = int(m.group(1)) if m else 0
+    exp = float(m.group(1)) if m else 0  # not int: the exponent can have any number of digits
     mant = s[:m.start()] if m else s
     dot = mant.find(".")
     frac = 0 if dot < 0 else len(mant) - dot - 1
     d = max(0, frac - exp)
     if dot < 0 and not m:
-        i: Optional[int] = int(s)
+        i: Optional[int] = int(s if len(s) <= MAX_DIGITS else q)
     elif q.is_integer() and abs(q) < 2.0 ** 63:
         i = int(q)
     else:
         i = None
-    return NumberQuery(q, i, 0.5 / (10 ** d))
+    return NumberQuery(q, i, 0.5 / 10 ** int(d) if d <= 308 else 0.0)  # 10 ** 309 is not a float
 
 
 def parse_date_query(text: str) -> Optional[int]:
@@ -192,15 +218,321 @@ def invalid_regex(msg: str) -> ProtoError:
     return ProtoError("BAD_REQUEST", f"Invalid regular expression: {msg}")
 
 
+# ---- regular expressions on levels and Python strings ----------------------------------------------
+#
+# Python `re` holds the GIL during one match and backtracks, thus one match could stop the session of the user for
+# hours. RE2 and Rust regex have linear time and release the GIL: they do the work when the session loaded pyarrow
+# or polars. Without them, _Cost calculates a limit for the steps of `re` from the parsed pattern and the length of
+# the text. No call of `re` starts that can need more than RE_STEPS steps.
+
+RE_STEPS = 4_000_000     # the steps of one call (measured: refer to test_engine.RegexLimits)
+RE_MIN_CHARS = 32        # a pattern that is too slow for a text of this length is refused
+RE_VALUE_S = 0.5         # the time for one long text, when the caller has no check for a cancel
+RE_NODES = 20_000        # the size of a pattern for the analysis
+MATCH_BLOCK = 1 << 12    # the strings in one call of a linear engine
+
+# A set of characters as bits: 0 to 127 for ASCII, 4 classes for all other characters, and the end of the text.
+_DIGIT, _WORD, _SPACE, _OTHER, _END = (1 << i for i in range(128, 133))
+_WIDE = _DIGIT | _WORD | _SPACE | _OTHER
+_ASCII = (1 << 128) - 1
+_CHARS = _ASCII | _WIDE
+_ANY = _CHARS | _END
+_CHAR_OPS = ("LITERAL", "NOT_LITERAL", "ANY", "IN")
+
+
+def _bits(chars: Any) -> int:
+    return sum(1 << ord(c) for c in chars)
+
+
+_FOLD_WIDE = _bits("sSkKiI")  # these letters match some characters outside ASCII without case
+_CLASSES = {  # name: (ASCII with the ASCII flag, ASCII without it, the other characters)
+    "DIGIT": (_bits("0123456789"), _bits("0123456789"), _DIGIT),
+    "SPACE": (_bits(" \t\n\r\f\v"), _bits(c for c in map(chr, range(128)) if c.isspace()), _SPACE),
+    "WORD": (_bits(c for c in map(chr, range(128)) if c.isalnum() or c == "_"),) * 2 + (_DIGIT | _WORD,),
+}
+
+
+def _char_bits(lo: int, hi: int, ic: bool) -> int:
+    """The characters that the range lo to hi can match (without case when ic is true)."""
+    m = ((1 << min(hi, 127) + 1) - 1) & ~((1 << lo) - 1) if lo < 128 else 0
+    if ic:
+        for c in range(65, 91):
+            if m >> c & 1 or m >> (c + 32) & 1:
+                m |= 1 << c | 1 << (c + 32)
+        if m & _FOLD_WIDE:
+            m |= _WORD
+    if hi > 127:
+        c = chr(hi)
+        m |= _WIDE if ic or lo != hi else _DIGIT if c.isdecimal() else _WORD if c.isalnum() else _SPACE if c.isspace() else _OTHER
+        if ic:
+            m |= _FOLD_WIDE
+    return m
+
+
+def _op_bits(op: str, av: Any, flags: int) -> int:
+    """The characters that one of _CHAR_OPS can match, or more, but never less."""
+    ic = bool(flags & re.IGNORECASE)
+    if op == "ANY":
+        return _CHARS if flags & re.DOTALL else _CHARS & ~_bits("\n")
+    if op == "LITERAL":
+        return _char_bits(av, av, ic)
+    if op == "NOT_LITERAL":
+        return _CHARS & ~(_char_bits(av, av, ic) & _ASCII)
+    negate, most, least = False, 0, 0  # least: the characters that surely match, for a negated set
+    for o, v in av:
+        name = o.name
+        if name == "NEGATE":
+            negate = True
+        elif name == "CATEGORY":
+            kind = v.name.replace("CATEGORY_", "")
+            a, u, wide = _CLASSES[kind.replace("NOT_", "")]
+            m = a if flags & re.ASCII else u | wide
+            m = _CHARS & ~m if kind.startswith("NOT_") else m
+            most, least = most | m, least | m
+        else:
+            m = _char_bits(*((v, v) if name == "LITERAL" else v), ic)  # LITERAL or RANGE
+            most, least = most | m, least | (m & _ASCII)
+    return _CHARS & ~least if negate else most
+
+
+class _TooComplex(Exception):
+    pass
+
+
+Steps = Callable[[float], Tuple[float, float]]  # length of the text -> (ways, steps)
+
+
+class _Cost:
+    """A limit for the work of a backtracking match that starts at one position.
+
+    Each part of the pattern gets a function of the length of the text. It gives the number of ways to pass the
+    part (how often the engine can try the rest of the pattern) and the steps for all of them. `follow` holds the
+    characters that can come after the part. If a repeat and its `follow` have no common character, there is only
+    one way: `[a-z]+@` cannot stop earlier. If they have, there is one way for each length: `.*x`. A repeat of a
+    group that has more than one way multiplies them for each round: `(a+)+` is exponential."""
+
+    def __init__(self) -> None:
+        self.nodes = 0
+        self.special = 0  # the parts that can do work without a move in the text
+
+    def first(self, items: Any, flags: int, follow: int) -> int:
+        """The characters with which `items`, then `follow`, can start."""
+        m = 0
+        for op, av in items:
+            a, empty = self._first(op.name, av, flags)
+            m |= a
+            if not empty:
+                return m
+        return m | follow
+
+    def _first(self, op: str, av: Any, flags: int) -> Tuple[int, bool]:
+        """(the first characters of one part, whether the part can be empty)."""
+        self.nodes += 1
+        if self.nodes > RE_NODES:
+            raise _TooComplex
+        if op in _CHAR_OPS:
+            return _op_bits(op, av, flags), False
+        if op == "AT":
+            name = av.name
+            return (_END | _bits("\n"), False) if name == "AT_END" else (_END, False) if name == "AT_END_STRING" else (0, True)
+        if op == "SUBPATTERN":
+            _, add, remove, p = av
+            return self.first(p, (flags | add) & ~remove, 0), p.getwidth()[0] == 0
+        if op == "BRANCH":
+            m = 0
+            for p in av[1]:
+                m |= self.first(p, flags, 0)
+            return m, any(p.getwidth()[0] == 0 for p in av[1])
+        if op in ("MAX_REPEAT", "MIN_REPEAT", "POSSESSIVE_REPEAT"):
+            return self.first(av[2], flags, 0), av[0] == 0 or av[2].getwidth()[0] == 0
+        return _ANY, True  # lookaround, back reference, atomic group: no assumption
+
+    def seq(self, items: Any, flags: int, follow: int) -> Steps:
+        parts: List[Steps] = []
+        for op, av in reversed(list(items)):
+            f = self._part(op.name, av, flags, follow)
+            if f is not None:
+                parts.append(f)
+            follow = self.first([(op, av)], flags, follow)
+        parts.reverse()
+        size = 1 + len(items)
+
+        def g(n: float) -> Tuple[float, float]:
+            ways, steps = 1.0, float(size)
+            for f in parts:
+                w, s = f(n)
+                steps += ways * (s + size)
+                ways *= w
+            return ways, steps
+        return g
+
+    def _part(self, op: str, av: Any, flags: int, follow: int) -> Optional[Steps]:
+        """None for a part with one way and one step."""
+        if op in _CHAR_OPS or op == "AT":
+            return None
+        if op == "SUBPATTERN":
+            _, add, remove, p = av
+            return self.seq(p, (flags | add) & ~remove, follow)
+        if op == "BRANCH":
+            fs = [self.seq(p, flags, follow) for p in av[1]]
+            seen, apart = 0, True
+            for p in av[1]:
+                m = self.first(p, flags, follow)
+                apart = apart and not m & seen
+                seen |= m
+            return lambda n: self._branch([f(n) for f in fs], apart)
+        if op in ("MAX_REPEAT", "MIN_REPEAT"):
+            return self._repeat(av, flags, follow)
+        self.special += 1
+        if op == "GROUPREF":
+            return lambda n: (1.0, n + 1)
+        if op in ("ASSERT", "ASSERT_NOT", "ATOMIC_GROUP"):  # only the first way counts
+            f = self.seq(av if op == "ATOMIC_GROUP" else av[1], flags, 0)
+            return lambda n: (1.0, f(n)[1])
+        if op == "POSSESSIVE_REPEAT":
+            most, body = av[1], self.seq(av[2], flags, 0)
+            return lambda n: (1.0, (min(most, n) + 1) * body(n)[1])
+        if op == "GROUPREF_EXISTS":
+            fs = [self.seq(p, flags, follow) for p in av[1:] if p is not None]
+            return lambda n: self._branch([f(n) for f in fs] + [(1.0, 1.0)], False)
+        raise _TooComplex  # a part that this code does not know
+
+    @staticmethod
+    def _branch(xs: List[Tuple[float, float]], apart: bool) -> Tuple[float, float]:
+        ways = [w for w, _ in xs]
+        return max(ways) if apart else sum(ways), sum(s for _, s in xs) + 1
+
+    def _repeat(self, av: Any, flags: int, follow: int) -> Steps:
+        least, most, p = int(av[0]), int(av[1]), av[2]  # MAXREPEAT is larger than each text
+        width = p.getwidth()[0]
+        start = self.first(p, flags, 0)
+        one_way = width > 0 and not start & follow
+        if len(p) == 1 and p[0][0].name in _CHAR_OPS:
+            def g(n: float) -> Tuple[float, float]:
+                k = min(most, n)
+                return 1.0 if one_way else max(1.0, k - least + 1), k + 1
+            return g
+        special = self.special
+        again = self.seq(p, flags, start if width else start | follow)  # a round that is not the last one
+        last = self.seq(p, flags, follow)
+        moves = self.special == special
+        size = 1 + len(p)
+
+        def h(n: float) -> Tuple[float, float]:
+            k = max(1, min(most, n // max(1, width)))
+            aw, steps = again(n) if most > 1 else (1.0, 0.0)
+            w, s = last(n)
+            steps += s
+            if aw > 1:
+                rounds = aw ** (k - 1) * 2 if (k - 1) * math.log(aw) < 100 else math.inf  # at least the sum of aw ** i
+                return rounds * w + 1, rounds * steps
+            if moves:  # the rounds read different parts of the text: together one pass
+                return w if one_way else w + k, steps + k * size
+            return k * w + 1, k * steps
+        return h
+
+
+def _longest(steps: Callable[[int], float]) -> int:
+    """The length of the longest text that needs RE_STEPS steps at most (-1: none)."""
+    if steps(0) > RE_STEPS:
+        return -1
+    lo, hi = 0, 1 << 31
+    while hi - lo > 1:
+        mid = (lo + hi) // 2
+        if steps(mid) <= RE_STEPS:
+            lo = mid
+        else:
+            hi = mid
+    return lo
+
+
+def _re_limits(rx: Any) -> Tuple[int, int, bool]:
+    """(the longest text for one search, the longest text for a match at one position, whether the pattern can
+    match only at the start of the text)."""
+    try:
+        from re import _parser as parser  # type: ignore[attr-defined]  # Python 3.11 and newer
+    except ImportError:
+        import sre_parse as parser  # type: ignore[no-redef]
+    p = parser.parse(rx.pattern, rx.flags)
+    f = _Cost().seq(p, rx.flags, 0)
+    at = p[0][1].name if len(p) and p[0][0].name == "AT" else ""
+    fixed = at == "AT_BEGINNING_STRING" or (at == "AT_BEGINNING" and not rx.flags & re.MULTILINE)
+    single = _longest(lambda n: f(n)[1])
+    return single if fixed else _longest(lambda n: (n + 1) * f(n)[1]), single, fixed
+
+
+def _re_match(text: str, cs: bool, check: Optional[Callable[[], None]] = None) -> Callable[[str], bool]:
+    """A search with Python `re` that never holds the GIL for a long time. A longer text is tried position by
+    position, with check() between them (it raises after a cancel)."""
+    try:
+        rx = re.compile(text, 0 if cs else re.IGNORECASE)
+    except (re.error, OverflowError, RecursionError) as e:
+        raise invalid_regex(e) from None
+    try:
+        whole, single, fixed = _re_limits(rx)
+    except Exception:  # _TooComplex, RecursionError, or a parser that this code does not know
+        whole = single = -1
+        fixed = False
+    if single < RE_MIN_CHARS:
+        raise invalid_regex("this pattern can take too long and block the session. Use fewer or simpler repeats.")
+    find = rx.match if fixed else rx.search
+
+    def long(s: str) -> bool:
+        n = len(s)
+        if n > single:
+            raise invalid_regex(f"this pattern can take too long on a text of {n:,} characters. Use fewer or simpler repeats.")
+        end = time.monotonic() + RE_VALUE_S
+        for i in range(n + 1):
+            if rx.match(s, i) is not None:
+                return True
+            if i % 64 == 0:
+                if check is not None:
+                    check()
+                elif time.monotonic() > end:
+                    raise invalid_regex(f"this pattern takes too long on a text of {n:,} characters. Use fewer or simpler repeats.")
+        return False
+    return lambda s: find(s) is not None if len(s) <= whole else long(s)
+
+
+def _linear_match(text: str, cs: bool) -> Optional[Callable[[List[Optional[str]]], List[bool]]]:
+    """A regular expression on a list of strings (None never matches) with RE2 or Rust regex. None when the session
+    loaded neither pyarrow nor polars."""
+    pa, pl = pa_mod(), pl_mod()
+    text = valid_text(text)
+    if pa is not None:
+        pc = pc_mod()
+
+        def f(xs: List[Optional[str]]) -> List[bool]:
+            return pc.match_substring_regex(pa.array(xs, pa.large_string()), text, ignore_case=not cs).fill_null(False).to_pylist()
+    elif pl is not None:
+        def f(xs: List[Optional[str]]) -> List[bool]:
+            return pl.Series(xs, dtype=pl.Utf8).str.contains(("" if cs else "(?i)") + text).fill_null(False).to_list()
+    else:
+        return None
+    try:
+        f(["x"])
+    except Exception as e:  # noqa: BLE001 - pyarrow.lib.ArrowInvalid, polars ComputeError
+        raise invalid_regex(str(e).replace("Invalid regular expression: ", "")) from None
+
+    def g(xs: List[Optional[str]]) -> List[bool]:
+        try:
+            return f(xs)
+        except UnicodeError:  # half of a surrogate pair: these engines read UTF-8 only
+            return f([None if x is None else valid_text(x) for x in xs])
+    return g
+
+
+def check_pattern(text: str, cs: bool) -> None:
+    """Raises BAD_REQUEST when the engine for levels and Python strings refuses the pattern."""
+    if _linear_match(text, cs) is None:
+        _re_match(text, cs)
+
+
 # ---- predicates per column ----------------------------------------------------------------------
 
 def _text_match_py(op: str, text: str, cs: bool) -> Callable[[str], bool]:
     if op == "regex":
-        try:
-            rx = re.compile(text, 0 if cs else re.IGNORECASE)
-        except re.error as e:
-            raise invalid_regex(e) from None
-        return lambda s: rx.search(s) is not None
+        return _re_match(text, cs)
     if cs:
         if op == "contains":
             return lambda s: text in s
@@ -222,6 +554,23 @@ def _level_lut(col: CatCol, match: Callable[[str], bool], missing: bool = False)
         lut[i] = match(s)
     lut[-1] = missing  # code -1
     return lut
+
+
+def _regex_lut_pred(col: CatCol, text: str, cs: bool) -> Pred:
+    """A regular expression on the levels. evaluate() makes the lut with the job, so that a cancel stops it."""
+    lut = np_mod().zeros(len(col.levels) + 1, bool)  # the last slot: code -1
+    linear = _linear_match(text, cs)
+    if linear is None:
+        _re_match(text, cs)  # an incorrect pattern fails here
+
+    def prepare(job: Job) -> None:
+        m = _re_match(text, cs, job.check) if linear is None else None
+        for a, b in spans(len(col.levels), 16 if m else MATCH_BLOCK):
+            job.check()
+            lut[a:b] = [m(s) for s in col.levels[a:b]] if m else linear(col.levels[a:b])  # type: ignore[misc]
+    p = _lut_pred(col, lut)
+    p.prepare = prepare  # type: ignore[attr-defined]
+    return p
 
 
 def _lut_pred(col: CatCol, lut: Any) -> Pred:
@@ -293,11 +642,8 @@ def _missing_pred(col: ECol, want_missing: bool) -> Pred:
             return m if want_missing else ~m
         return p
     if isinstance(col, ArrowStr):
-        arr = col.arr
-
         def p(idx: Any) -> Any:
-            x = arr.slice(idx.start, idx.stop - idx.start) if isinstance(idx, slice) else arr.take(idx)
-            v = x.is_valid().to_numpy(zero_copy_only=False)
+            v = col.read(idx, lambda x: x.is_valid().to_numpy(zero_copy_only=False))
             return ~v if want_missing else v
         return p
     if isinstance(col, PolarsStr):
@@ -362,15 +708,13 @@ def _range_pred(col: ECol, f: Dict[str, Any]) -> Pred:
     if kind in "iu":
         info = np.iinfo(v.dtype)
         # Integer columns: round float bounds inward, and limit them to the dtype (no overflow in comparisons).
-        if lo is not None:
-            lo = -math.inf if lo == -math.inf else (math.inf if lo == math.inf else math.ceil(lo))
-        if hi is not None:
-            hi = math.inf if hi == math.inf else (-math.inf if hi == -math.inf else math.floor(hi))
         empty = (lo is not None and lo > info.max) or (hi is not None and hi < info.min)
-        lo = None if lo is None or lo <= info.min else int(lo)
-        hi = None if hi is None or hi >= info.max else int(hi)
+        lo = None if empty or lo is None or lo <= info.min else math.ceil(lo)
+        hi = None if empty or hi is None or hi >= info.max else math.floor(hi)
     else:
         empty = False
+        lo = None if lo is None else _float_bound(v.dtype, _to_float(lo), True)
+        hi = None if hi is None else _float_bound(v.dtype, _to_float(hi), False)
     with_missing = f.get("include_missing") is True
 
     def p(idx: Any) -> Any:
@@ -378,7 +722,7 @@ def _range_pred(col: ECol, f: Dict[str, Any]) -> Pred:
         if empty:
             r = np.zeros(len(x), bool)
         else:
-            r = np.ones(len(x), bool)
+            r = x == x if kind == "f" else np.ones(len(x), bool)  # NaN never matches, also without bounds
             if lo is not None:
                 r &= x >= lo
             if hi is not None:
@@ -414,7 +758,7 @@ def _in_pred(col: ECol, f: Dict[str, Any]) -> Pred:
             info = np.iinfo(v.dtype)
             wanted = np.array(sorted({int(x) for x in nums if (isinstance(x, int) or (isinstance(x, float) and x.is_integer())) and info.min <= x <= info.max}), dtype=v.dtype)
         else:
-            wanted = np.array([float(x) for x in nums], dtype=np.float64)
+            wanted = np.array([_to_float(x) for x in nums], dtype=np.float64)
 
         def p(idx: Any) -> Any:
             x = v[idx]
@@ -451,7 +795,7 @@ def _in_pred(col: ECol, f: Dict[str, Any]) -> Pred:
 
 def _text_pred(col: ECol, op: str, text: str, cs: bool) -> Pred:
     if isinstance(col, CatCol):
-        return _lut_pred(col, _level_lut(col, _text_match_py(op, text, cs)))
+        return _regex_lut_pred(col, text, cs) if op == "regex" else _lut_pred(col, _level_lut(col, _text_match_py(op, text, cs)))
     if isinstance(col, ArrowStr):
         return _arrow_pred(col, _arrow_text(op, text, cs))
     if isinstance(col, PolarsStr):
@@ -470,11 +814,8 @@ def _text_pred(col: ECol, op: str, text: str, cs: bool) -> Pred:
 
 
 def _arrow_pred(col: ArrowStr, f: Callable[[Any], Any]) -> Pred:
-    arr = col.arr
-
     def p(idx: Any) -> Any:
-        x = arr.slice(idx.start, idx.stop - idx.start) if isinstance(idx, slice) else arr.take(idx)
-        return f(x)
+        return col.read(idx, f)
     p.arrow = True  # type: ignore[attr-defined]
     return p
 
@@ -506,7 +847,8 @@ def _search_preds(cols: Dict[int, ECol], text: str, cs: bool) -> List[Pred]:
             want = num.int
             out.append(lambda idx, v=v, want=want, col=col: _and_present(col, idx, v[idx] == want))
         elif num is not None and lt in FLOAT_TYPES and isinstance(col, NumCol):
-            lo, hi = num.q - num.half, num.q + num.half
+            # `< hi` is the same as below the first value of the dtype that is not below hi
+            lo, hi = (_float_bound(col.values.dtype, x, True) for x in (num.q - num.half, num.q + num.half))
             out.append(lambda idx, v=col.values, lo=lo, hi=hi, col=col: _and_present(col, idx, (v[idx] >= lo) & (v[idx] < hi)))
         elif day is not None and lt == "date" and isinstance(col, NumCol):
             out.append(lambda idx, v=col.values, day=day, col=col: _and_present(col, idx, v[idx] == day))
@@ -533,6 +875,9 @@ def evaluate(job: Job, plan: Plan, n: int, rows: Any = None, phase: str = "filte
     mask = np.zeros((n + 7) >> 3, np.uint8)
     m = n if rows is None else len(rows)
     allp = plan.preds + (plan.anyof or [])
+    for p in allp:
+        if hasattr(p, "prepare"):
+            p.prepare(job)
     whole = any(getattr(p, "whole", False) for p in allp)
     arrowish = any(getattr(p, "arrow", False) for p in allp)
     slow = any(getattr(p, "slow", False) for p in allp)
@@ -692,8 +1037,39 @@ def _tighter(g: Dict[str, Any], f: Dict[str, Any]) -> bool:
 
 # ---- without numpy ---------------------------------------------------------------------------------
 
-def py_predicate(cols: Dict[int, PyCol], filters: List[Dict[str, Any]], search: Optional[Dict[str, Any]], search_cols: Dict[int, PyCol]) -> Callable[[int], bool]:
-    """The same behavior for PyCol columns, one row at a time."""
+def _regex_pred_py(col: PyCol, text: str, cs: bool, check: Optional[Callable[[], None]]) -> Callable[[int], bool]:
+    """A regular expression on a PyCol. The matches are made when a row needs them: a block of strings with a linear
+    engine, or one string or level with `re`."""
+    vals = col.values
+    levels = col.levels or [] if col.info.get("logical_type") == "categorical" else None
+    texts = vals if levels is None else levels
+    linear = _linear_match(text, cs)
+    if linear is None:
+        m = _re_match(text, cs, check)
+        if levels is None:
+            return lambda r: vals[r] is not None and m(vals[r])
+        size, match = 1, lambda xs: [m(x) for x in xs]
+    else:
+        size, match = MATCH_BLOCK, linear
+    done: Dict[int, List[bool]] = {}
+
+    def p(r: int) -> bool:
+        i = r if levels is None else vals[r]
+        if i is None:
+            return False
+        b = i // size
+        hit = done.get(b)
+        if hit is None:
+            if levels is None:
+                done.clear()  # the rows come in order: one block is sufficient
+            hit = done[b] = match(texts[b * size:(b + 1) * size])
+        return hit[i % size]
+    return p
+
+
+def py_predicate(cols: Dict[int, PyCol], filters: List[Dict[str, Any]], search: Optional[Dict[str, Any]], search_cols: Dict[int, PyCol],
+                 check: Optional[Callable[[], None]] = None) -> Callable[[int], bool]:
+    """The same behavior for PyCol columns, one row at a time. A long match calls check(), which can raise."""
     preds: List[Callable[[int], bool]] = []
     for f in filters:
         col = cols[f["col"]]
@@ -707,9 +1083,13 @@ def py_predicate(cols: Dict[int, PyCol], filters: List[Dict[str, Any]], search: 
         elif op in ("is_true", "is_false"):
             want = op == "is_true"
             preds.append(lambda r, vals=vals, want=want: vals[r] is not None and bool(vals[r]) == want)
+        elif op == "regex":
+            preds.append(_regex_pred_py(col, f["text"], f.get("case_sensitive") is True, check))
         elif op == "range":
             lo = parse_number(f.get("min")) if f.get("min") is not None else None
             hi = parse_number(f.get("max")) if f.get("max") is not None else None
+            if lt in FLOAT_TYPES:
+                lo, hi = (None if x is None else _to_float(x) for x in (lo, hi))
             wm = f.get("include_missing") is True
 
             def pr(r: int, vals: Any = vals, lo: Any = lo, hi: Any = hi, wm: bool = wm) -> bool:
@@ -736,7 +1116,7 @@ def py_predicate(cols: Dict[int, PyCol], filters: List[Dict[str, Any]], search: 
                 preds.append(lambda r, vals=vals, want=want, wm=wm: wm if vals[r] is None else bool(vals[r]) in want)
             else:
                 nums = [parse_number(x) for x in values if x is not None]
-                want = set(x for x in nums if x is not None)
+                want = set(_to_float(x) if lt in FLOAT_TYPES else x for x in nums if x is not None)
                 preds.append(lambda r, vals=vals, want=want, wm=wm: wm if vals[r] is None else (vals[r] in want))
         else:
             m = _text_match_py(op, f["text"], f.get("case_sensitive") is True)

@@ -151,8 +151,8 @@ Each session tells the extension that it exists. Thus the extension does not hav
 | Session | How the agent loads |
 | --- | --- |
 | Julia REPL from the Julia extension | The command **Enable for Julia** adds one line to `~/.julia/config/startup.jl` after the user agrees. The line does nothing if `VARPANE_IPC` is not set. The global `startup.jl` runs before the startup file of the Julia extension. |
-| Python REPL in a terminal | A `sitecustomize.py` shim is the first item on `PYTHONPATH`, through the environment collection. The shim first runs the real `sitecustomize` that it hides. Then it wraps `sys.__interactivehook__`, so that the agent loads only in interactive sessions. `site.main()` sets this hook before it runs `sitecustomize`, so the wrap is possible. The shim does not use `PYTHONSTARTUP`, because the Python extension sets this variable for its shell integration and replaces values of the user. |
-| Native REPL of the Python extension | The Native REPL is a child process of the extension host (`python_files/python_server.py`), not a terminal. The Python extension starts it without an `env` argument. Thus the extension sets `VARPANE_*` and the `PYTHONPATH` of the shim in `process.env` of the extension host when it starts. The shim identifies the server by `sys.argv[0]` and wraps `__main__.execute`. The namespace is `__main__.USER_GLOBALS`. The setting `envViewer.nativeRepl.injectProcessEnv` controls this. **Attach** is the alternative. |
+| Python REPL in a terminal | A `sitecustomize.py` shim is the first item on `PYTHONPATH`, through the environment collection. The shim first runs the real `sitecustomize` that it hides. Then it wraps `sys.__interactivehook__`, so that the agent loads only in interactive sessions. `site.main()` sets this hook before it runs `sitecustomize`, so the wrap is possible. IPython does not call this hook. Thus, only when the command line starts IPython (`ipython`, `python -m IPython`), the shim waits for the import of `IPython.terminal.ipapp` and starts the agent immediately before the first prompt. Programs that import or embed IPython do not load the agent. The shim does not use `PYTHONSTARTUP`, because the Python extension sets this variable for its shell integration and replaces values of the user. |
+| Native REPL of the Python extension | The Native REPL is a child process of the extension host (`python_files/python_server.py`), not a terminal. The Python extension starts it without an `env` argument. Thus the extension sets `VARPANE_*` and the `PYTHONPATH` of the shim in `process.env` of the extension host when it starts. The shim identifies the server by `sys.argv[0]` and wraps `__main__.execute`. The namespace is `__main__.USER_GLOBALS`. The pane does not show the functions that the server puts there (`input`). The agent knows them by their globals, which are the globals of the server module. The setting `envViewer.nativeRepl.injectProcessEnv` controls this. **Attach** is the alternative. |
 | Jupyter kernels (Python, Julia) in notebooks and the Interactive Window | The extension uses the Jupyter extension API. When a kernel starts or restarts, the extension runs a short snippet with `executeCode`. The Jupyter extension asks the user one time to give access to Env vieweR. |
 | All other sessions (for example a Julia that the user started by hand) | The **Attach** command sends one line to the terminal (`terminal.sendText`) or to the kernel. The line gives the path of a single-use file that contains the connection data. |
 
@@ -196,7 +196,7 @@ The agent supports Python 3.9 and newer, pandas 2 and 3, polars 1 and 2, numpy 1
   1. IPython kernels: the `pre_run_cell` and `post_run_cell` events.
   2. The basic REPL: the agent replaces `sys.ps1` with a `str` subclass. Each time the REPL draws the prompt, `__str__` marks the session as idle and increases the generation. Then it returns the prompt that was there before. The replacement must be a `str` subclass, because the new REPL uses the prompt as a string. It must chain to a ps1 object that is already there, because the shell integration of the Python extension also changes the prompt.
   3. The new REPL (`_pyrepl`, Python 3.13 and newer): this REPL calls `str(sys.ps1)` each time it draws a key. Thus the agent wraps `_pyrepl.simple_interact.multiline_input`. When the REPL calls the function, the session is idle. When the function returns, the session is busy.
-  4. The Native REPL: the agent wraps `__main__.execute` of `python_server.py`.
+  4. The Native REPL: the agent wraps `__main__.execute` of `python_server.py`. The server can start the first execution before the wrap. The agent then finds this execution in the frames of the main thread, and marks the session as idle when it ends.
   5. A safety check before each read: the agent looks at the frames of the main thread in `sys._current_frames()`. A frame whose file name starts with `<stdin`, `<python-input` or `<string>` shows that user code runs. The request then gets `BUSY`. This check also operates during C calls that release the GIL.
 - The basic REPL has no busy signal. The pane shows the session as busy when a request gets `BUSY`.
 
@@ -219,12 +219,13 @@ The agent supports Python 3.9 and newer, pandas 2 and 3, polars 1 and 2, numpy 1
 | numpy ndarray (1-D, 2-D) | Direct index | numpy |
 | polars LazyFrame, DuckDB relation, Ibis, Dask, Spark | The agent does not evaluate them | None |
 
-The pandas adapter handles nullable integer types, categoricals, datetimes with time zones, `ArrowDtype` columns and the two storage types of `str`. Columns of `object` strings are the slow case. When pyarrow is available, the engine converts such a key column to Arrow one time for each view. This conversion has a budget check, and the view keeps the result.
+The pandas adapter handles nullable integer types, categoricals, datetimes with time zones, `ArrowDtype` columns and the two storage types of `str`. Columns of `object` strings are the slow case. When pyarrow is available, the engine converts such a key column to Arrow one time for each view. This conversion has a budget check. The view keeps the result until the column gets a different array.
 
 **Views**
 
-- A view holds a top-level variable through a weak reference. Thus, when the user deletes or replaces a 30-million-row frame, Python can free it while its tab is open.
-- A value that the agent finds through a longer path (for example a column that the user opened from the pane) is a new object each time. Its view holds it through a strong reference and compares a shape key.
+- A view holds its table through a weak reference: a top-level variable, or a table in a container (an entry of a dict, list, vector or tuple, or a field of an object). Thus, when the user deletes or replaces a 30-million-row frame, the session can free it while its tab is open. Python frees it immediately, Julia at the next garbage collection. An immutable Julia value (for example a `NamedTuple` of vectors) permits no weak reference, so its view keeps it.
+- A table in a container gives `data_changed` when its path gives a different table, and `removed` when its path gives no table. If the user deletes an entry of a dict before it, a table whose key is not a JSON scalar gets a new position. This is not a change.
+- A column that the user opened from the pane is a new object each time. In Julia, this also applies to the elements of arrays other than `Array` and its usual views. Its view holds it through a strong reference and compares a shape key.
 - polars `Categorical` columns go as text in each page, because polars 1 keeps categories in a global pool and polars 2 removed `get_categories`. `Enum` columns use `dict32` with their fixed categories.
 - If a different thread changes a table while the agent makes a page, the request gets `STALE`, not `INTERNAL`.
 
@@ -302,7 +303,7 @@ The engine is in `agents/python/varpane_agent/engine/` and in `Engine.jl`, `Jobs
 
 **Cost model and budgets.** The engine does a check before each operation that touches all rows.
 
-- Bytes: a sort needs a snapshot of the key (8 bytes per row for numbers or object pointers), a temporary 8-byte permutation and the final 4-byte permutation. A filter needs a 1-byte mask and a 4-byte index.
+- Bytes: a sort needs a snapshot of the key (8 bytes per row for numbers or object pointers), a temporary 8-byte permutation and the final 4-byte permutation. A filter needs a 1-byte mask and a 4-byte index. In Julia, a sort needs 12 bytes per row and a snapshot of each key: 8 bytes per row (4 for categoricals), 1 bit per row for missing values, and the new strings of columns that do not store `String` values. A Julia profile needs the snapshot of its column. To clear a sort or a filter needs no check, so low memory never refuses it.
 - Available memory: the value from the operating system, minus a reserve. On Windows, the engine uses `GlobalMemoryStatusEx` and the limits of the Job Object. On Linux, it uses `MemAvailable` and the cgroup limit when that limit is lower. On macOS, it uses `host_statistics64`. The reserve is the larger of 1 GB and 10% of the RAM or of the container limit (`envViewer.memoryReserveMB`).
 - If the budget is too small, the agent returns `TOO_LARGE` with the two numbers. The grid shows "Sorting needs about 480 MB; 300 MB is available."
 - If an allocation fails (Python `MemoryError`, Julia `OutOfMemoryError`), the job catches the error and returns `TOO_LARGE` with `needed_bytes` only. The session continues.
@@ -321,7 +322,7 @@ The engine is in `agents/python/varpane_agent/engine/` and in `Engine.jl`, `Jobs
 **Sorts**
 
 1. First screen: a top-k pass (`argpartition`, polars `top_k`, Julia `partialsortperm`) finds the first rows in one O(n) pass. The agent then sends `progress {phase: "first_screen"}`, and the grid shows these rows. The pass also operates for Arrow strings and polars strings. When the k-th value of a single key ties with more than 65,536 rows (a column with few distinct values), the first screen is the rows before the tie, then the first tied rows in row order.
-2. Snapshot: the agent copies the key columns while the session is idle.
+2. Snapshot: the agent takes the buffers of the key columns while the session is idle. Arrow buffers cannot change, so the worker thread takes only references to the chunks of an Arrow column. If the column has more than one chunk, the job then joins the chunks for the sort. The memory check counts this copy before the job starts. Filters, searches and profiles read the chunks as they are.
 3. Full sort on worker threads, in chunks. The user can cancel the sort between chunks.
    - Python numbers: a parallel sample sort. numpy `argsort` releases the GIL, so the chunks sort in parallel. polars uses its multithreaded `arg_sort`.
    - Python strings: the engine does not use `pyarrow.compute.sort_indices` or pandas `argsort`, because they take 22 to 23 s for 30 million rows. It makes an 8-byte prefix key from the Arrow offsets and data buffers in numpy, sorts this key in parallel, then refines the ties. The engine converts `object` columns to Arrow first.
@@ -333,13 +334,13 @@ Some sorts have no early first screen: sorts with missing values first, a second
 
 - Filter types: a numeric or date range `{col, min, max, include_missing}`, a set of values `{col, values}` for categoricals, text `{col, op: contains | starts_with | equals | regex, case_sensitive}`, missing or not missing, and booleans. Filters on different columns combine with AND, as in RStudio.
 - The engine uses vectorized code: numpy, polars and `pyarrow.compute` (in slices of 2 million rows), with a Python loop for the other cases. In Julia, it uses broadcasts over typed vectors, in chunks across threads.
-- Narrower filters: when a new filter only makes the previous filter narrower (more characters in "contains", or a smaller range), the engine examines only the rows of the current `idx`. A longer search text also makes the search narrower, but not when the new text is a number or a date: number and date columns match by value, so "31" finds rows that "3" did not find.
-- Regular expressions: Arrow and polars columns use engines with linear time (RE2 and the Rust `regex` crate). Julia uses PCRE with a match limit. Python `object` columns use `re` row by row, in slices, with a check for Cancel between the slices.
+- Narrower filters: when a new filter only makes the previous filter narrower (more characters in "contains", or a smaller range), the engine examines only the rows of the current `idx`. The engine does this only until the next command of the user, because a command can change values in place. A longer search text also makes the search narrower, but not when the new text is a number or a date: number and date columns match by value, so "31" finds rows that "3" did not find.
+- Regular expressions: Arrow and polars columns use engines with linear time (RE2 and the Rust `regex` crate). Julia uses PCRE with a match limit. Python categorical levels and `object` strings use RE2 or the Rust `regex` crate when the session loaded pyarrow or polars. Without these libraries they use Python `re`, which backtracks and holds the GIL. Thus the agent calculates a limit for the steps of each match from the parsed pattern and the length of the text. It refuses a pattern that can need too many steps, for example `(a+)+$`, with the message for an invalid regular expression. A long text is matched position by position, with a check for Cancel.
 - The grid waits 150 ms after the last key in a filter box. Then it cancels the previous request and sends the new filter.
 
 **Search** (the search box of RStudio) finds a substring in all columns that contain text. It runs in chunks that the user can cancel, with progress. The engine searches number columns only when the search text is a number.
 
-**Column profiles** (for the filter widgets). The engine calculates a profile when the user opens a filter, and the view keeps it.
+**Column profiles** (for the filter widgets). The engine calculates a profile when the user opens a filter, and the view keeps it until the next command of the user.
 
 - Numbers and dates: the minimum, the maximum and the count of missing values, in one pass.
 - Categoricals and pooled arrays: the levels from the dictionary.
@@ -363,6 +364,7 @@ The Variables pane is a WebviewView in the side bar, in its own container in the
 
 - The list is virtual. 10,000 rows draw in less than 16 ms.
 - Updates apply the differences from `list_variables`. The pane does not draw the full list again after each command.
+- The differences do not show a change inside a value (`obj.n = 2`), because the agent does not examine the contents of the variables. Thus, after each command, the pane gets the children of the expanded nodes that the tree shows again: one request at a time, parents first, with all loaded pages. It writes only the rows that changed. If the session is busy, the old children stay until the next list.
 - No work while the pane is hidden: the pane registers a demand for lists with the registry only while it is visible. Then the extension asks the agents for lists. While nobody asks, the agents only keep a flag. **Open Table…** and **Show Sessions** get lists when the user runs them.
 
 ## Table viewer
@@ -382,6 +384,7 @@ The table viewer is a canvas grid with its own scroll bars. Browsers limit the h
 - Row numbers start at 1 (`row_ids` + 1 when the page has them).
 - Integers in cells have no thousands separators. Row numbers and the status bar have them.
 - Floats show up to 7 significant digits. They use an exponent at 1e15 and above, and below 1e-5.
+- A copy and the full text of a cell give the full value of a float: the shortest text that gives the same float64 (for a float32 column, the same float32) back. Whole float32 numbers below 1e15 have all their digits, as in the grid.
 - Missing values show `NA` in dim italic text. NaN shows in the warning color. Infinities show as `Inf` and `-Inf`.
 - Datetimes show the wall time in the zone of the column. One `Intl.DateTimeFormat` for each zone gives the UTC offset, and the grid caches it for 15 minutes. The calendar calculation is custom. The fraction of a second shows to the unit of the column, and the grid omits it when it is zero.
 - When a copy contains cells that the agent cut at 512 bytes, the copy also contains the cut text. The status bar tells how many cells were cut.
@@ -434,7 +437,7 @@ The agent is in the process of the user. Thus a crash or a large allocation in t
 - **The first open of a Julia table.** If the user opens a table in the first seconds after `using DataFrames`, before the first part of the warm-up, the first page takes 255 to 410 ms. The first call into the agent after `using DataFrames` compiles for 350 to 600 ms at the idle event.
 - **Julia job memory.** After a job on 30 million rows, Julia keeps 8 to 9 bytes per row of garbage until a full garbage collection. The view itself keeps 4 bytes per row.
 - **polars string sorts** use up to 64 bytes per row the first time. The allocator of polars keeps this memory.
-- **`object` string columns** change to Arrow at their first sort or text filter. This takes approximately 3 s for 30 million rows and memory equal to the size of the strings. The view keeps the result.
+- **`object` string columns** change to Arrow at their first sort or text filter. This takes approximately 3 s for 30 million rows and memory equal to the size of the strings. The view keeps the result until the column gets a different array (`df["s"] = values`). A write into the same array (`df.loc[0, "s"] = "x"`) does not change the result, so a later sort or filter of this view uses the old strings.
 - **Julia on one thread.** The numeric filter takes 165 ms, and the target is 150 ms.
 - **`get_cell`** carries no view version. If a filter changes the view while the grid gets the full text of a cell, the grid can show an error or the text of a different row.
 - **Kernel reconnection.** A notebook kernel that connects again shows as restarted ("Session restarted", **Reopen**). The user must open the table again in the two cases. Only the text is incorrect.

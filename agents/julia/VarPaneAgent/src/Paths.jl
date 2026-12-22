@@ -28,7 +28,21 @@ function name_symbol(s::String)
     Symbol(s)
 end
 
-function resolve(ns, path)
+"""
+True when the lookups in a value of this type give the object that it holds, the same one (===) until user code
+replaces it: fields, tuples, the dicts and sets of Classify.jl, an Array, and the usual views of an Array. The
+columns of a table (an adapter) and the elements of other arrays (Transpose, Arrow) can be new objects each time.
+"""
+holds_children(@nospecialize(T), ti::TypeInfo) =
+    ti.adapter === nothing && (ti.container === :array ? stores_elements(T) : ti.container !== :none)
+
+stores_elements(@nospecialize(T)) = T <: Array ||
+    (T <: Union{SubArray,Base.ReshapedArray,PermutedDimsArray} && stores_elements(fieldtype(T, :parent)))
+
+resolve(ns, path) = lookup(ns, path)[1]
+
+"""(value, derived). A derived value can be a new object at each lookup (refer to holds_children)."""
+function lookup(ns, path)
     path isa AbstractVector && !isempty(path) || throw(bad_request("path must be a non-empty list"))
     length(path) > CONFIG.path_max_depth && throw(bad_request("path is deeper than $(CONFIG.path_max_depth)"))
     head = path[1]
@@ -37,10 +51,22 @@ function resolve(ns, path)
     s = name_symbol(head["name"])
     ns_has(ns, s) || throw(not_found())
     x = ns_get(ns, s)
+    derived = false
     for i in 2:length(path)
+        derived |= !holds_children(typeof(x), classify(typeof(x)))
         x = step(x, path[i])
     end
-    x
+    x, derived
+end
+
+"""True when a dict or a set holds this object, at any position."""
+function holds(@nospecialize(c), @nospecialize(x))
+    kind = classify(typeof(c)).container
+    kind === :dict || kind === :set || return false
+    for e in c
+        (kind === :dict ? e[2] : e) === x && return true
+    end
+    false
 end
 
 function step(@nospecialize(x), elem)

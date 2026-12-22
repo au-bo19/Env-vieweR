@@ -2,7 +2,7 @@
  * Connects one table viewer webview to its agent view. This module does not import vscode, so Node tests
  * examine it against the mock agent.
  *
- * It owns the agent view (open_view at the start, close_view at dispose), one AbortController for each
+ * It owns the agent view (open_view at the start, close_view at dispose, through closeViews.ts), one AbortController for each
  * request in progress (an abort sends `cancel` to the agent), the current webview epoch, and the
  * session state that the tab shows. It holds no rows: it sends the pages on in the buffer of the frame.
  * The webview owns the dictionaries. `dictsKnown` goes through without changes.
@@ -11,13 +11,14 @@
  * to the webview. It keeps the sort and the filter of the agent view (`applied`) and their times. Thus
  * it can apply them again after the data changes, after a Reopen and after a restart.
  */
-import type { ColumnInfo, ErrorCode, ErrorDetail, Filter, OpenViewResult, Path, SortKey } from '../../protocol/types.ts';
+import type { ColumnInfo, ErrorCode, ErrorDetail, Filter, OpenViewResult, ParamsOf, Path, SortKey, ViewChangeResult } from '../../protocol/types.ts';
 import { RequestError, type AgentConnection } from '../ipc/connection.ts';
 import type { Logger } from '../log.ts';
 import {
   MAX_CELL_FETCH_BYTES, REAPPLY_REQ,
   type AppliedView, type FromWebview, type GridSessionState, type InitMsg, type SearchSpec, type StaleReason, type ToWebview,
 } from '../../webview/shared/messages.ts';
+import { closeView } from './closeViews.ts';
 
 /** Applies Omit to each member of a union, and keeps the fields of each member. */
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
@@ -52,6 +53,15 @@ export interface RelayStats {
   /** The automatic re-applies after a data change, and the re-applies that the user asked for. */
   autoReapplies: number;
   reapplies: number;
+}
+
+/** A set_sort or set_filter in progress. */
+interface ViewJob {
+  /** The webview req, or null when the document that sent it is gone (the tab was hidden). The job continues. */
+  req: number | null;
+  ac: AbortController;
+  /** The agent showed the first screen of the new order. */
+  firstScreen: boolean;
 }
 
 const errorOf = (e: unknown): { code: ErrorCode; message: string; detail?: ErrorDetail } => {
@@ -98,8 +108,12 @@ export class PageRelay {
 
   private session: GridSessionState;
   private readonly inflight = new Map<number, AbortController>();
-  /** The agent request ID → the webview req, for progress events. */
-  private readonly jobs = new Map<number, number>();
+  /** The agent request ID → the running sort or filter, for progress events and Cancel. */
+  private readonly jobs = new Map<number, ViewJob>();
+  /** A job of an earlier document changed the view: the document that is loaded now does not show `applied`. */
+  private behind = false;
+  /** The number of open_view calls. Only the view of the last one is used. */
+  private openings = 0;
   private reopening: Promise<void> | undefined;
   private eventSub: { dispose(): void } | undefined;
   private disposed = false;
@@ -130,10 +144,12 @@ export class PageRelay {
     if (this.o.conn.isClosed) return;
     this.eventSub = this.o.conn.onEvent((e) => {
       if (e.method !== 'progress') return;
-      const req = this.jobs.get(e.params.id);
-      if (req === undefined) return;
+      const job = this.jobs.get(e.params.id);
+      if (!job) return;
+      if (e.params.phase === 'first_screen') job.firstScreen = true;
       if (e.params.phase === 'first_screen' && this.sortTrace.firstScreenAt === 0) this.sortTrace.firstScreenAt = performance.now();
-      const msg: Outgoing = { kind: 'progress', req, done: e.params.done, total: e.params.total };
+      if (job.req === null) return; // the document that is loaded now does not know this job
+      const msg: Outgoing = { kind: 'progress', req: job.req, done: e.params.done, total: e.params.total };
       if (e.params.phase !== undefined) msg.phase = e.params.phase;
       this.send(msg);
     });
@@ -157,26 +173,36 @@ export class PageRelay {
    * open_view, sent again while the agent replies with BUSY. The Python agent refuses all requests while
    * user code runs, open_view also. The tab then shows "the session is busy" and opens at the next idle
    * event, or after one second (the basic Python REPL has no busy event to wait for).
+   *
+   * An abort does not go to the agent: the agent could already have opened the view, and nobody would know its ID.
+   * Thus the relay waits for the reply. If the tab does not need the view any more, it closes the view and fails.
    */
   private async openView(signal?: AbortSignal): Promise<OpenViewResult> {
+    const conn = this.o.conn;
+    const n = ++this.openings;
+    const unwanted = () => this.disposed || n !== this.openings || !!signal?.aborted;
     let saidBusy = false;
     for (;;) {
       try {
-        const { result } = await this.o.conn.request('open_view', { path: this.o.path }, signal ? { signal } : {});
+        const { result } = await conn.request('open_view', { path: this.o.path });
+        if (unwanted()) {
+          closeView(conn, result.view_id, this.log);
+          throw new RequestError('open_view', { code: 'CANCELLED', message: 'Cancelled.' });
+        }
         if (saidBusy && this.session === 'busy') {
           this.session = 'idle'; // it replied, so it is idle now. The next event from the registry corrects it.
           this.send({ kind: 'session', state: 'idle' });
         }
         return result;
       } catch (e) {
-        if (!(e instanceof RequestError && e.code === 'BUSY') || this.disposed || signal?.aborted) throw e;
+        if (!(e instanceof RequestError && e.code === 'BUSY') || unwanted()) throw e;
         if (this.session === 'idle') {
           this.session = 'busy';
           saidBusy = true;
           this.send({ kind: 'session', state: 'busy' });
         }
         await this.untilIdle(1000);
-        if (this.disposed) throw e;
+        if (unwanted()) throw e;
       }
     }
   }
@@ -196,14 +222,11 @@ export class PageRelay {
   private async open(): Promise<void> {
     try {
       const result = await this.openView();
-      if (this.disposed) {
-        this.o.conn.request('close_view', { view_id: result.view_id }).catch(() => { /* the session is gone */ });
-        return;
-      }
       this.view = result;
       this.applied = emptyApplied(result.view_version, result.nrows);
       this.log.info(`table ${this.o.title}: opened view ${result.view_id}, ${result.nrows} × ${result.ncols}`);
     } catch (e) {
+      if (this.disposed || this.openings > 1) return; // the tab closed, or a Reopen opens the view now
       this.openError = this.failed('open_view', e);
       this.log.warn(`table ${this.o.title}: open_view failed: ${this.openError.message}`);
     }
@@ -217,6 +240,7 @@ export class PageRelay {
 
   private sendInit(): void {
     if (this.view) {
+      this.behind = false;
       const init: Omit<InitMsg, 'epoch'> = {
         kind: 'init',
         viewKey: `${this.o.title}|${this.view.nrows}|${this.view.ncols}`,
@@ -299,12 +323,13 @@ export class PageRelay {
       this.session = next.session;
       this.listen();
     }
-    if (old && !oldConn.isClosed) oldConn.request('close_view', { view_id: old.view_id }).catch(() => { /* busy, or the session is gone */ });
+    if (old) closeView(oldConn, old.view_id, this.log);
     this.view = undefined;
     this.openError = undefined;
     this.stale = undefined;
     const ac = new AbortController();
     this.inflight.set(REAPPLY_REQ, ac);
+    const job = (): ViewJob => ({ req: REAPPLY_REQ, ac, firstScreen: false });
     const steps = 1 + (want.filters.length > 0 || want.search?.text ? 1 : 0) + (want.keys.length > 0 ? 1 : 0);
     let step = 0;
     const tell = (phase: string) => this.send({ kind: 'progress', req: REAPPLY_REQ, done: step, total: steps, phase });
@@ -321,12 +346,12 @@ export class PageRelay {
         if (want.filters.length > 0 || want.search?.text) {
           step++;
           tell('filter');
-          await this.runFilter(REAPPLY_REQ, want.filters, want.search, ac.signal);
+          await this.runFilter(job(), want.filters, want.search);
         }
         if (want.keys.length > 0) {
           step++;
           tell('sort');
-          await this.runSort(REAPPLY_REQ, want.keys, ac.signal);
+          await this.runSort(job(), want.keys);
         }
       }
     } catch (e) {
@@ -336,13 +361,25 @@ export class PageRelay {
     } finally {
       if (this.inflight.get(REAPPLY_REQ) === ac) this.inflight.delete(REAPPLY_REQ);
     }
-    if (this.disposed) return;
+    if (!this.disposed) this.reload();
+  }
+
+  /** Loads the document again. It then gets a new init. */
+  private reload(): void {
     if (this.onReload) {
       this.epoch = null;
       this.onReload();
     } else if (this.epoch !== null) {
       this.sendInit(); // tests: there is no document to reload
     }
+  }
+
+  /**
+   * After a job of an earlier document: when no job runs, load the document again, so that it shows the new sort
+   * or filter. The webview has no message for a result that it did not ask for.
+   */
+  private catchUp(): void {
+    if (this.behind && this.jobs.size === 0 && this.epoch !== null && !this.reopening && !this.disposed) this.reload();
   }
 
   /** True when the next reopen moves to a restarted session. */
@@ -362,7 +399,7 @@ export class PageRelay {
   handle(msg: FromWebview): void {
     if (this.disposed || !msg || typeof msg !== 'object') return;
     if (msg.kind === 'ready') {
-      if (this.epoch !== msg.epoch) this.abortAll();
+      if (this.epoch !== msg.epoch) this.newDocument();
       this.epoch = msg.epoch;
       if (!this.reopening) this.sendInit();
       return;
@@ -379,7 +416,7 @@ export class PageRelay {
       case 'getProfile': return this.getProfile(msg.req, msg.col, msg.profile);
       case 'cancel': {
         // A running sort or filter: ask the agent, and send its answer on when it comes (the agent reverts first).
-        const agentId = [...this.jobs].find(([, r]) => r === msg.req)?.[0];
+        const agentId = [...this.jobs].find(([, j]) => j.req === msg.req)?.[0];
         if (agentId !== undefined && msg.req !== REAPPLY_REQ) {
           this.stats.cancelled++;
           this.o.conn.request('cancel', { id: agentId }).catch(() => { /* the request is complete, or the session is gone */ });
@@ -479,42 +516,45 @@ export class PageRelay {
     });
   }
 
-  /** set_sort. If it is successful, the relay keeps the applied sort and its time. Progress goes to `req`. */
-  private async runSort(req: number, keys: SortKey[], signal: AbortSignal): Promise<void> {
+  /** Sends a set_sort or set_filter, and keeps its job while it runs. */
+  private async runJob<M extends 'set_sort' | 'set_filter'>(job: ViewJob, method: M, params: ParamsOf<M>): Promise<ViewChangeResult> {
+    let id: number | undefined;
+    try {
+      const { result } = await this.o.conn.request(method, params, { signal: job.ac.signal, onId: (i) => this.jobs.set(id = i, job) });
+      return result as ViewChangeResult;
+    } finally {
+      if (id !== undefined && this.jobs.get(id) === job) this.jobs.delete(id);
+    }
+  }
+
+  /** set_sort. If it is successful, the relay keeps the applied sort and its time. Undefined: the view was replaced. */
+  private async runSort(job: ViewJob, keys: SortKey[]): Promise<ViewChangeResult | undefined> {
     const v = this.view!;
     const t0 = performance.now();
     Object.assign(this.sortTrace, { sentAt: t0, firstScreenAt: 0, replyAt: 0, pages: [] });
-    try {
-      const { result } = await this.o.conn.request('set_sort', { view_id: v.view_id, keys }, { signal, onId: (id) => this.jobs.set(id, req) });
-      this.sortTrace.replyAt = performance.now();
-      if (this.view !== v) return;
-      this.applied = { ...this.applied, keys, version: result.view_version, nrowsVisible: result.nrows_visible };
-      this.timing.sortMs = keys.length > 0 ? performance.now() - t0 : 0;
-      if (req !== REAPPLY_REQ) this.send({ kind: 'viewChanged', req, result });
-    } finally {
-      for (const [id, r] of this.jobs) if (r === req) this.jobs.delete(id);
-    }
+    const result = await this.runJob(job, 'set_sort', { view_id: v.view_id, keys });
+    this.sortTrace.replyAt = performance.now();
+    if (this.view !== v) return undefined;
+    this.applied = { ...this.applied, keys, version: result.view_version, nrowsVisible: result.nrows_visible };
+    this.timing.sortMs = keys.length > 0 ? performance.now() - t0 : 0;
+    return result;
   }
 
   /** set_filter. If it is successful, the relay keeps the applied filters and their time. */
-  private async runFilter(req: number, filters: Filter[], search: SearchSpec | undefined, signal: AbortSignal): Promise<void> {
+  private async runFilter(job: ViewJob, filters: Filter[], search: SearchSpec | undefined): Promise<ViewChangeResult | undefined> {
     const v = this.view!;
     const t0 = performance.now();
     const params = search?.text ? { view_id: v.view_id, filters, search } : { view_id: v.view_id, filters };
-    try {
-      const { result } = await this.o.conn.request('set_filter', params, { signal, onId: (id) => this.jobs.set(id, req) });
-      if (this.view !== v) return;
-      const applied: AppliedView = { keys: this.applied.keys, filters, version: result.view_version, nrowsVisible: result.nrows_visible };
-      if (search?.text) applied.search = search;
-      this.applied = applied;
-      this.timing.filterMs = filters.length > 0 || search?.text ? performance.now() - t0 : 0;
-      if (req !== REAPPLY_REQ) this.send({ kind: 'viewChanged', req, result });
-    } finally {
-      for (const [id, r] of this.jobs) if (r === req) this.jobs.delete(id);
-    }
+    const result = await this.runJob(job, 'set_filter', params);
+    if (this.view !== v) return undefined;
+    const applied: AppliedView = { keys: this.applied.keys, filters, version: result.view_version, nrowsVisible: result.nrows_visible };
+    if (search?.text) applied.search = search;
+    this.applied = applied;
+    this.timing.filterMs = filters.length > 0 || search?.text ? performance.now() - t0 : 0;
+    return result;
   }
 
-  private viewRequest(req: number, run: (signal: AbortSignal) => Promise<void>): void {
+  private viewRequest(req: number, run: (job: ViewJob) => Promise<ViewChangeResult | undefined>): void {
     const epoch = this.epoch;
     if (this.reopening) return;
     if (!this.view) {
@@ -522,20 +562,31 @@ export class PageRelay {
       return;
     }
     const signal = this.track(req);
-    run(signal).then(() => {
+    const job: ViewJob = { req, ac: this.inflight.get(req)!, firstScreen: false };
+    run(job).then((result) => {
       if (this.inflight.get(req)?.signal === signal) this.inflight.delete(req);
+      if (result && job.req === null) this.behind = true;
+      else if (result) this.send({ kind: 'viewChanged', req, result });
+      this.catchUp();
     }, (e: unknown) => {
-      if (this.settle(req, signal, epoch)) return;
-      this.send({ kind: 'viewError', req, ...this.failed('set_sort or set_filter', e) });
+      if (job.req !== null) {
+        if (!this.settle(req, signal, epoch)) this.send({ kind: 'viewError', req, ...this.failed('set_sort or set_filter', e) });
+      } else if (!signal.aborted) {
+        const err = this.failed('set_sort or set_filter', e);
+        this.log.info(`table ${this.o.title}: the sort or filter from before the tab was hidden failed: ${err.code}`);
+        // The rows of its first screen went away. The result of a newer job tells the webview the same.
+        if (job.firstScreen && this.jobs.size === 0 && err.code !== 'DISCONNECTED') this.behind = true;
+      }
+      this.catchUp();
     });
   }
 
   private setSort(req: number, keys: SortKey[]): void {
-    this.viewRequest(req, (signal) => this.runSort(req, keys, signal));
+    this.viewRequest(req, (job) => this.runSort(job, keys));
   }
 
   private setFilter(req: number, filters: Filter[], search: SearchSpec | undefined): void {
-    this.viewRequest(req, (signal) => this.runFilter(req, filters, search, signal));
+    this.viewRequest(req, (job) => this.runFilter(job, filters, search));
   }
 
   private getProfile(req: number, col: number, kind: 'range' | 'levels'): void {
@@ -557,9 +608,27 @@ export class PageRelay {
   }
 
   private abortAll(): void {
-    for (const ac of this.inflight.values()) ac.abort();
-    this.stats.cancelled += this.inflight.size;
+    const all = new Set([...this.inflight.values(), ...[...this.jobs.values()].map((j) => j.ac)]);
+    for (const ac of all) ac.abort();
+    this.stats.cancelled += all.size;
     this.inflight.clear();
+    this.jobs.clear();
+  }
+
+  /**
+   * A new document loaded (the tab was hidden and shown): nobody needs the pages, cells and profiles of the old one.
+   * A sort, a filter or a re-apply continues. The new document uses the same req numbers again, so a job loses its req.
+   */
+  private newDocument(): void {
+    const jobs = new Set([...this.jobs.values()].map((j) => j.ac));
+    for (const [req, ac] of this.inflight) {
+      if (req === REAPPLY_REQ) continue;
+      this.inflight.delete(req);
+      if (jobs.has(ac)) continue;
+      this.stats.cancelled++;
+      ac.abort();
+    }
+    for (const j of this.jobs.values()) if (j.req !== REAPPLY_REQ) j.req = null;
   }
 
   /** The tab closed: cancel all requests and close the agent view. */
@@ -569,7 +638,6 @@ export class PageRelay {
     this.disposed = true;
     for (const wake of this.idleWaiters.splice(0)) wake();
     this.eventSub?.dispose();
-    const v = this.view;
-    if (v && !this.o.conn.isClosed) this.o.conn.request('close_view', { view_id: v.view_id }).catch(() => { /* busy, or the session is gone */ });
+    if (this.view) closeView(this.o.conn, this.view.view_id, this.log);
   }
 }

@@ -2,8 +2,8 @@
  * A stand-in for the `vscode` module, with only the parts that activate() uses, so that a test can run the
  * real src/extension.ts without VS Code. useFakeVscode() must run before the import of a module that imports vscode.
  *
- * The configuration follows VS Code: a value of the user, then the default in package.json, then the default
- * of the caller. Thus a read of a key that does not exist silently gives the default of the caller.
+ * The configuration follows VS Code: a value of the workspace (only if the declared scope permits it), a value
+ * of the user, the default in package.json, then the default of the caller. Thus a read of a key that does not exist silently gives the default of the caller.
  */
 import fs from 'node:fs';
 import { registerHooks } from 'node:module';
@@ -12,7 +12,7 @@ import { REPO } from './harness.ts';
 
 export const manifest = JSON.parse(fs.readFileSync(path.join(REPO, 'package.json'), 'utf8'));
 /** The declared settings: the full key, and the default. */
-export const declared: Record<string, { type: string; default: unknown }> = manifest.contributes.configuration.properties;
+export const declared: Record<string, { type: string; default: unknown; scope?: string }> = manifest.contributes.configuration.properties;
 
 export function useFakeVscode(): void {
   registerHooks({
@@ -34,8 +34,14 @@ const nothing = { dispose() {} };
 const noEvent = () => nothing;
 
 const values = new Map<string, unknown>();
+const workspaceValues = new Map<string, unknown>();
+/** The scopes that workspace settings can set. VS Code ignores a workspace value for "application" and "machine". */
+const WORKSPACE_SCOPES = ['window', 'resource', 'language-overridable', 'machine-overridable'];
+const workspaceCanSet = (key: string) => WORKSPACE_SCOPES.includes(declared[key]?.scope ?? 'window');
 const configChanged = fakeEvent<{ affectsConfiguration(section: string): boolean }>();
 const notebookChanged = fakeEvent<unknown>();
+const filesRenamed = fakeEvent<unknown>();
+const terminalOpened = fakeEvent<unknown>();
 
 /** What a test can do with the stand-in, and what it recorded. */
 export const fake = {
@@ -43,10 +49,21 @@ export const fake = {
   reads: [] as { key: string; fallback: unknown }[],
   /** The IDs of the extensions that the code asked for. */
   extensionsAsked: [] as string[],
-  /** The settings of the user, by full key. Does not fire a change. */
-  setSettings(s: Record<string, unknown>): void {
+  /** The settings of the user, and of the workspace (.vscode/settings.json), by full key. Does not fire a change. */
+  setSettings(user: Record<string, unknown>, ofWorkspace: Record<string, unknown> = {}): void {
     values.clear();
-    for (const [k, v] of Object.entries(s)) values.set(k, v);
+    workspaceValues.clear();
+    for (const [k, v] of Object.entries(user)) values.set(k, v);
+    for (const [k, v] of Object.entries(ofWorkspace)) workspaceValues.set(k, v);
+  },
+  /** The exports of the extensions that are installed, by ID. */
+  extensions: new Map<string, unknown>(),
+  /** The user renames a file or a folder: one event with these URIs. */
+  renamed(oldUri: string, newUri: string): void {
+    filesRenamed.fire({ files: [{ oldUri: Uri.parse(oldUri), newUri: Uri.parse(newUri) }] });
+  },
+  terminalOpened(name: string): void {
+    terminalOpened.fire({ name });
   },
   /** The user changes one setting while the window is open. Undefined removes the value. */
   changeSetting(key: string, value: unknown): void {
@@ -63,6 +80,14 @@ export const fake = {
   },
 };
 
+export const Uri = { parse: (s: string) => ({ toString: () => s }) };
+
+export class CancellationTokenSource {
+  token = { isCancellationRequested: false };
+  cancel(): void {}
+  dispose(): void {}
+}
+
 export const workspace = {
   isTrusted: true,
   notebookDocuments: [],
@@ -70,6 +95,7 @@ export const workspace = {
     get(name: string, fallback?: unknown): unknown {
       const key = section ? `${section}.${name}` : name;
       fake.reads.push({ key, fallback });
+      if (workspaceValues.has(key) && workspaceCanSet(key)) return workspaceValues.get(key);
       return values.has(key) ? values.get(key) : key in declared ? declared[key]!.default : fallback;
     },
     inspect: () => undefined,
@@ -77,7 +103,7 @@ export const workspace = {
   onDidChangeConfiguration: configChanged.event,
   onDidChangeNotebookDocument: notebookChanged.event,
   onDidCloseNotebookDocument: noEvent,
-  onDidRenameFiles: noEvent,
+  onDidRenameFiles: filesRenamed.event,
 };
 
 export const window = {
@@ -86,7 +112,7 @@ export const window = {
   registerWebviewViewProvider: () => nothing,
   showWarningMessage: async () => undefined,
   showInformationMessage: async () => undefined,
-  onDidOpenTerminal: noEvent,
+  onDidOpenTerminal: terminalOpened.event,
   onDidCloseTerminal: noEvent,
   onDidChangeActiveTextEditor: noEvent,
   onDidChangeActiveNotebookEditor: noEvent,
@@ -95,6 +121,9 @@ export const window = {
 export const commands = { registerCommand: () => nothing, executeCommand: async () => undefined };
 
 export const extensions = {
-  getExtension: (id: string) => void fake.extensionsAsked.push(id),
+  getExtension: (id: string) => {
+    fake.extensionsAsked.push(id);
+    return fake.extensions.has(id) ? { isActive: true, exports: fake.extensions.get(id) } : undefined;
+  },
   onDidChange: noEvent,
 };

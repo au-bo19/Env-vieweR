@@ -23,6 +23,16 @@ import { RequestError, type AgentConnection } from '../ipc/connection.ts';
 import type { Logger } from '../log.ts';
 import { Emitter, type Disposable } from '../util/emitter.ts';
 
+/**
+ * The new link of a notebook after a rename of `oldUri` to `newUri` (the notebook itself, or a folder that contains it).
+ * Undefined when the rename does not concern this link.
+ */
+export function movedLink(linkId: string, oldUri: string, newUri: string): string | undefined {
+  if (linkId === oldUri) return newUri;
+  const from = oldUri.replace(/\/*$/, '/');
+  return linkId.startsWith(from) ? newUri.replace(/\/*$/, '/') + linkId.slice(from.length) : undefined;
+}
+
 export type SessionState = 'idle' | 'busy' | 'disconnected';
 
 export interface Session {
@@ -147,17 +157,19 @@ export class SessionRegistry {
     this.fire(s, 'label');
   }
 
-  /** A notebook got a new name or moved: its sessions get the new link (and label). */
+  /** A notebook, or a folder that contains notebooks, got a new name or moved: the sessions get the new link (and label). */
   relink(oldLinkId: string, newLinkId: string): void {
     for (const s of this.sessions.values()) {
-      if (s.linkId !== oldLinkId) continue;
-      s.linkId = newLinkId;
+      const to = s.linkId && movedLink(s.linkId, oldLinkId, newLinkId);
+      if (!to) continue;
+      s.linkId = to;
       this.relabel(s.id);
     }
-    const r = this.recentlyRemoved.get(oldLinkId);
-    if (r) {
-      this.recentlyRemoved.delete(oldLinkId);
-      this.recentlyRemoved.set(newLinkId, r);
+    for (const [link, r] of [...this.recentlyRemoved]) {
+      const to = movedLink(link, oldLinkId, newLinkId);
+      if (!to) continue;
+      this.recentlyRemoved.delete(link);
+      this.recentlyRemoved.set(to, r);
     }
   }
 
@@ -306,8 +318,9 @@ export class SessionRegistry {
       }
       const diff: VarsDiff = { generation: r.generation, full: r.full, changed: r.vars, removed };
       s.varsGeneration = r.generation;
+      // An event during the request can report a newer generation than this list: the list is then old already.
+      s.varsDirty = r.generation < s.generation;
       s.generation = Math.max(s.generation, r.generation);
-      s.varsDirty = false;
       this.setState(s, r.busy ? 'busy' : 'idle', 'listing');
       this.log.debug(`${s.label}: ${r.full ? 'full' : 'diff'} listing, generation ${r.generation}, ${r.vars.length} changed, ${r.removed.length} removed, ${s.vars.size} total`);
       this.onDidChangeEmitter.fire({ session: s, kind: 'vars', diff });

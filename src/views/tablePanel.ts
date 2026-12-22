@@ -218,7 +218,7 @@ export class TableViews {
       }
     }
     if (items.length === 0) {
-      void vscode.window.showInformationMessage('Env vieweR: no session has a table to open. Start a session with the agent, or run "Env vieweR: Start Mock Agent".');
+      void vscode.window.showInformationMessage('Env vieweR: no session has a table to open. Start Python or Julia in a new terminal, or run "Env vieweR: Attach to Session…" for a session that already runs.');
       return undefined;
     }
     const pick = await vscode.window.showQuickPick(items, { title: 'Env vieweR: Open Table', placeHolder: 'Variable to open', matchOnDescription: true, matchOnDetail: true });

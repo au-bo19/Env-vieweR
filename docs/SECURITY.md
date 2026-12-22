@@ -39,6 +39,14 @@ All other processes that the extension host starts also get them. These include 
 
 To keep the token only in terminals, set this setting to off.
 
+This setting applies only from your user settings (scope `application`). A project cannot turn the injection on again: VS Code ignores a value in `.vscode/settings.json` or in a `.code-workspace` file, in trusted and untrusted folders.
+
+- **Remote windows (Remote-SSH, WSL, Dev Containers):** the value from your local user settings applies. VS Code ignores a value in the remote settings. Thus the settings in a `devcontainer.json` file cannot change it.
+- **Profiles:** the value is the same for all VS Code profiles. It comes from the settings of the default profile. VS Code ignores a value in the settings of a different profile.
+- **Settings Sync** copies this setting to your other machines, if you use it and did not exclude the setting.
+
+A project can still set `envViewer.jupyter.autoAttach`. This does not expose the token. The setting only controls whether Env vieweR sends its snippet to a kernel after a cell runs, and the snippet contains no token. When `injectProcessEnv` is off, Env vieweR does not put the token into the environment of the extension host, so a local kernel does not get it from there. The snippet then does nothing. A kernel can have the token from a different source, for example when you start its Jupyter server in a terminal of VS Code. Such a kernel has the token with each value of `autoAttach`.
+
 ## Jupyter kernels: the snippets contain no token
 
 Env vieweR starts its agent in a notebook kernel or an Interactive Window kernel with a short snippet. It runs the snippet through `executeCode` of the Jupyter extension. Before this, the user must let Env vieweR access the kernels. The Jupyter extension asks the user one time.
@@ -81,7 +89,7 @@ The agents read the tables of the user only while the session is idle. They do n
 - **Regular expressions** come from the filter box of the user.
   - Arrow and polars columns use engines with linear time (RE2 and the Rust `regex` crate).
   - Julia uses PCRE with a match limit. Thus a pathological pattern fails. It does not run without end.
-  - Python `object` columns use `re`, row by row, in slices. The job checks for Cancel between the slices. One pathological row can keep a job thread busy, but not the thread of the user.
+  - Python categorical levels and `object` strings use RE2 or the Rust `regex` crate when the session loaded pyarrow or polars. Without them they use Python `re`. The agent calculates a limit for the steps of each match, and refuses a pattern or a text that can need more. Thus a pathological pattern cannot block the session.
   - The agent replies to a pattern that does not compile with `BAD_REQUEST`. The grid shows "Invalid regular expression".
 - Values from the user data do not go into a log or an error message in full. The agents quote request values through `brief()`: 40 characters at most, with arrays and objects described, not printed.
 

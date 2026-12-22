@@ -36,10 +36,10 @@ afterEach(() => {
   stop = undefined;
 });
 
-/** Runs activate() with these settings of the user. */
-async function start(settings: Record<string, unknown> = {}): Promise<{ api: VarPaneApi; terminalEnv: Map<string, string> }> {
+/** Runs activate() with these settings of the user and of the workspace. */
+async function start(settings: Record<string, unknown> = {}, ofWorkspace: Record<string, unknown> = {}): Promise<{ api: VarPaneApi; terminalEnv: Map<string, string> }> {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'varpane-settings-'));
-  fake.setSettings(settings);
+  fake.setSettings(settings, ofWorkspace);
   fake.reads.length = 0;
   fake.extensionsAsked.length = 0;
   const terminalEnv = new Map<string, string>();
@@ -132,6 +132,26 @@ describe('settings', () => {
     assert.equal(await cellAttaches('file:///a.ipynb'), true);
     fake.changeSetting('envViewer.jupyter.autoAttach', false);
     assert.equal(await cellAttaches('file:///b.ipynb'), false);
+  });
+
+  test('a workspace cannot turn injectProcessEnv on again', async () => {
+    const before = injected();
+    const key = 'envViewer.nativeRepl.injectProcessEnv';
+    const { api, terminalEnv } = await start({ [key]: false }, { [key]: true });
+    assert.deepEqual(injected(), before);
+    assert.ok(!Object.values(process.env).includes(api.env.vars.VARPANE_TOKEN));
+    assert.equal(terminalEnv.get('VARPANE_TOKEN'), api.env.vars.VARPANE_TOKEN);
+    assert.equal(declared[key]!.scope, 'application');
+  });
+
+  test('a workspace can set jupyter.autoAttach', async () => {
+    const key = 'envViewer.jupyter.autoAttach';
+    await start({ [key]: true }, { [key]: false });
+    assert.equal(await cellAttaches('file:///a.ipynb'), false);
+    stop!();
+    stop = undefined;
+    await start({ [key]: false }, { [key]: true });
+    assert.equal(await cellAttaches('file:///a.ipynb'), true);
   });
 
   test('disconnectedGraceSeconds reaches the registry', async () => {

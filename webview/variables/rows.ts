@@ -220,17 +220,44 @@ export class VarTree {
     return true;
   }
 
-  /** A page of children arrived (offset 0 replaces the loaded children). */
-  setChildren(key: string, offset: number, items: VarInfo[], total: number | null): void {
-    const c = this.children.get(key) ?? { items: [], total: null, loading: false };
-    c.items = offset === 0 ? items : c.items.slice(0, offset).concat(items);
-    c.total = total;
-    c.loading = false;
-    delete c.error;
-    this.children.set(key, c);
-    for (const v of items) this.bump(pathKey(v.path));
-    this.bump(key);
-    this.cache = null;
+  /**
+   * A page of children arrived (offset 0 replaces the loaded children). Only the rows whose content changed get a
+   * new version, and the row order stays when it is the same. Returns false when nothing changed.
+   */
+  setChildren(key: string, offset: number, items: VarInfo[], total: number | null): boolean {
+    const c = this.children.get(key);
+    const old = c?.items ?? [];
+    const next = offset === 0 ? items : old.slice(0, offset).concat(items);
+    const oldKeys = old.map((v) => pathKey(v.path));
+    const gone = new Map(old.map((v, i) => [oldKeys[i]!, v]));
+    const count = !c || c.total !== total || old.length !== next.length;
+    let order = count || c.loading || c.error !== undefined;
+    let content = false;
+    for (const [i, v] of next.entries()) {
+      const k = pathKey(v.path);
+      const prev = gone.get(k);
+      gone.delete(k);
+      if (oldKeys[i] !== k) order = true;
+      if (prev && prev.name === v.name && sameInfo(prev, v)) continue;
+      if (!prev || prev.has_children !== v.has_children) order = true;
+      this.bump(k, v);
+      content = true;
+    }
+    if (gone.size) this.forget((JSON.parse(key) as Path).length + 1, gone);
+    this.children.set(key, { items: next, total, loading: false });
+    if (count) this.bump(key); // the text of the "more" row
+    if (order) this.cache = null;
+    return order || content;
+  }
+
+  /** Removes the expanded nodes at and below children that do not exist any more. `depth`: the path length of these children. */
+  private forget(depth: number, gone: ReadonlyMap<string, unknown>): void {
+    for (const k of new Set([...this.expanded, ...this.children.keys()])) {
+      const path = JSON.parse(k) as Path;
+      if (path.length < depth || !gone.has(pathKey(path.slice(0, depth)))) continue;
+      this.expanded.delete(k);
+      this.children.delete(k);
+    }
   }
 
   setChildrenLoading(key: string): void {
@@ -244,6 +271,7 @@ export class VarTree {
   setChildrenError(key: string, message: string, logs = false): void {
     const c = this.children.get(key) ?? { items: [], total: null, loading: false };
     c.loading = false;
+    if (c.error !== message) this.bump(key); // the error row has the version of its node
     c.error = message;
     c.errorLogs = logs;
     this.children.set(key, c);
@@ -256,6 +284,11 @@ export class VarTree {
       const root = rootName(k);
       return root !== null && this.vars.has(root);
     });
+  }
+
+  /** The keys of the expanded nodes that have rows (not in a collapsed parent or group), parents first. */
+  shownExpanded(): Set<string> {
+    return new Set(this.rows().filter((r) => r.type === 'var' && r.expanded).map((r) => r.key));
   }
 
   /** The flat rows (cached until the structure changes). */

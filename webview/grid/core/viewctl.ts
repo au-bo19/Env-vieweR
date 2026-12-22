@@ -6,6 +6,8 @@
  *   running job. A request of the same kind replaces the running job (the agent cancels it). A request of
  *   the other kind waits for it.
  * - `applied` is the state of the agent view. `keys` is what the header shows (the request in progress, if any).
+ *   The controller calculates `keys` and the requested filter from the jobs and `applied`, and never stores them:
+ *   thus they cannot disagree with the agent after a Cancel or a failure.
  * - TOO_SLOW asks: "Sorting would take about 45 seconds. Sort anyway?" Sort anyway sends the same
  *   request again, which the agent accepts as the confirmation (protocol/README.md).
  * - A failed request keeps the previous state. The header goes back to it.
@@ -41,6 +43,7 @@ interface Job {
 }
 
 export interface Question {
+  kind: JobKind;
   text: string;
   confirm: string;
   /** Sends the refused request again. */
@@ -58,6 +61,8 @@ export interface ViewCallbacks {
   onChange(): void;
   /** A filter request failed with BAD_REQUEST (an incorrect regular expression): the widgets mark it. */
   onFilterError?(message: string, filters: Filter[]): void;
+  /** The user cancelled a filter or a search: the widgets go back to these filters of the view. */
+  onFilterReverted?(filters: Filter[], search: SearchSpec | undefined): void;
   now?(): number;
 }
 
@@ -75,8 +80,6 @@ export function errorSentence(kind: JobKind, code: ErrorCode, message: string, d
 
 export class ViewController {
   applied: AppliedView;
-  /** What the header shows: the running or waiting sort, else the applied sort. */
-  keys: SortKey[];
   /** The visible rows and the total rows of the applied state. */
   nrowsVisible: number;
   readonly nrowsTotal: number;
@@ -84,8 +87,6 @@ export class ViewController {
   question: Question | null = null;
   /** The sentence of the last failure, shown until `until`. `logs`: a defect in Env vieweR, the status bar offers Show Agent Logs. */
   error: { text: string; until: number; logs: boolean } | null = null;
-  /** The last requested filter set (applied or in progress), to skip requests that are the same. */
-  private lastFilterKey: string;
   private pendingSort: SortKey[] | null = null;
   private pendingFilter: { filters: Filter[]; search: SearchSpec | undefined } | null = null;
   private readonly api: ViewApi;
@@ -97,10 +98,22 @@ export class ViewController {
     this.cb = cb;
     this.now = cb.now ?? (() => Date.now());
     this.applied = applied;
-    this.keys = applied.keys;
     this.nrowsVisible = applied.nrowsVisible;
     this.nrowsTotal = nrowsTotal;
-    this.lastFilterKey = filterKey(applied.filters, applied.search);
+  }
+
+  /** What the header shows: the waiting or running sort, else the applied sort. */
+  get keys(): SortKey[] {
+    if (this.pendingSort) return this.pendingSort;
+    const job = this.job;
+    return job?.kind === 'sort' && !job.cancelling ? job.keys! : this.applied.keys;
+  }
+
+  /** The key of the waiting or running filter, else of the applied filter, to skip requests that are the same. */
+  private get requestedFilterKey(): string {
+    const job = this.job;
+    const f = this.pendingFilter ?? (job && job.kind !== 'sort' && !job.cancelling ? job : this.applied);
+    return filterKey(f.filters!, f.search);
   }
 
   get filtered(): boolean {
@@ -109,9 +122,10 @@ export class ViewController {
 
   /** Sort by these keys (a header click). */
   sort(keys: SortKey[]): void {
+    const refusedFilter = this.question !== null && this.question.kind !== 'sort';
     this.question = null;
     this.error = null;
-    this.keys = keys;
+    if (refusedFilter) this.revertFilter(); // the question about a filter goes away: the same as Cancel
     if (this.job && this.job.kind !== 'sort') {
       this.pendingSort = keys;
       this.cb.onChange();
@@ -123,11 +137,15 @@ export class ViewController {
 
   /** Filter and search (after the 150 ms delay of the widgets). Sets that are the same do not go out again. */
   filter(filters: Filter[], search: SearchSpec | undefined): void {
-    const key = filterKey(filters, search);
-    if (key === this.lastFilterKey && !this.pendingFilter) return;
+    if (filterKey(filters, search) === this.requestedFilterKey) {
+      if (this.question && this.question.kind !== 'sort') {
+        this.question = null; // the widgets went back to the filter of the view: the question has no subject
+        this.cb.onChange();
+      }
+      return;
+    }
     this.question = null;
     this.error = null;
-    this.lastFilterKey = key;
     if (this.job && this.job.kind === 'sort') {
       this.pendingFilter = { filters, search };
       this.cb.onChange();
@@ -139,13 +157,15 @@ export class ViewController {
 
   /** The Cancel button: stops the running job and removes the waiting jobs. */
   cancel(): void {
+    const filterGone = this.pendingFilter !== null || (this.question !== null && this.question.kind !== 'sort');
     this.question = null;
     this.pendingSort = null;
     this.pendingFilter = null;
     if (this.job) {
       this.job.cancelling = true;
       this.api.cancel(this.job.req); // the promise rejects with the CANCELLED of the agent (after a revert, if there is one)
-    } else this.resetShown();
+    }
+    if (filterGone) this.revertFilter();
     this.cb.onChange();
   }
 
@@ -171,8 +191,9 @@ export class ViewController {
   }
 
   private done(job: Job, result: ViewChangeResult): void {
-    if (this.job !== job) return;
-    this.job = null;
+    // A result of a replaced job also counts: the job was complete before the agent got the cancel.
+    if (this.job === job) this.job = null;
+    else if (result.view_version < this.applied.version) return;
     const a: AppliedView = { ...this.applied, version: result.view_version, nrowsVisible: result.nrows_visible };
     if (job.kind === 'sort') a.keys = job.keys!;
     else {
@@ -183,6 +204,8 @@ export class ViewController {
     this.applied = a;
     this.nrowsVisible = result.nrows_visible;
     this.cb.onResult(result);
+    if (this.job) return; // the newer job continues
+    if (job.cancelling && job.kind !== 'sort') this.revertFilter();
     this.next();
   }
 
@@ -194,23 +217,17 @@ export class ViewController {
     }
     this.job = null;
     if (job.firstScreen) this.cb.onRevert();
-    const code = e.code ?? 'INTERNAL';
+    const code = job.cancelling ? 'CANCELLED' : e.code ?? 'INTERNAL'; // after Cancel, no question and no error
     if (code === 'TOO_SLOW') {
-      const retry = () => {
-        this.question = null;
-        if (job.kind === 'sort') this.keys = job.keys!;
-        else this.lastFilterKey = filterKey(job.filters!, job.search);
-        this.start(job);
-      };
-      this.question = { text: `${errorSentence(job.kind, code, e.message, e.detail)} ${job.kind === 'sort' ? 'Sort' : job.kind === 'search' ? 'Search' : 'Filter'} anyway?`, confirm: `${job.kind === 'sort' ? 'Sort' : job.kind === 'search' ? 'Search' : 'Filter'} anyway`, retry };
+      // The same path as a new request: it waits if a job of the other kind runs.
+      const retry = () => (job.kind === 'sort' ? this.sort(job.keys!) : this.filter(job.filters!, job.search));
+      this.question = { kind: job.kind, text: `${errorSentence(job.kind, code, e.message, e.detail)} ${job.kind === 'sort' ? 'Sort' : job.kind === 'search' ? 'Search' : 'Filter'} anyway?`, confirm: `${job.kind === 'sort' ? 'Sort' : job.kind === 'search' ? 'Search' : 'Filter'} anyway`, retry };
     } else if (code !== 'CANCELLED') {
       const t = errorText(job.kind, code, e.message, e.detail);
       this.error = { text: t.text, until: this.now() + ERROR_SHOW_MS, logs: t.logs };
       if (code === 'BAD_REQUEST' && job.kind !== 'sort') this.cb.onFilterError?.(this.error.text, job.filters ?? []);
     }
-    // The header and the filter key go back to the state of the view, unless a newer request waits.
-    if (job.kind === 'sort' && !this.pendingSort) this.keys = this.applied.keys;
-    if (job.kind !== 'sort' && !this.pendingFilter) this.lastFilterKey = filterKey(this.applied.filters, this.applied.search);
+    if (job.cancelling && job.kind !== 'sort') this.revertFilter();
     this.next();
   }
 
@@ -228,9 +245,8 @@ export class ViewController {
     }
   }
 
-  private resetShown(): void {
-    this.keys = this.applied.keys;
-    this.lastFilterKey = filterKey(this.applied.filters, this.applied.search);
+  private revertFilter(): void {
+    this.cb.onFilterReverted?.(this.applied.filters, this.applied.search);
   }
 
   /** The running job as the status bar shows it: a note, then (after 1 s) a percentage and a bar. */

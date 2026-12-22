@@ -17,8 +17,8 @@ from typing import Any, Dict, List, Optional
 
 from .. import config
 from . import Adapter, DictVersions, Source, column_info
-from ._common import (SizeCache, column_summary, np_mod, object_text, pa_mod, shape_summary, write_arrow,
-                      write_objects)
+from ._common import (SizeCache, column_summary, np_mod, object_text, pa_mod, shape_summary, value_text,
+                      write_arrow, write_objects)
 
 _sizes = SizeCache()
 
@@ -162,13 +162,6 @@ def engine_column(info: Dict[str, Any], s: Any) -> Any:
     return ec.NumCol(info, phys.fill_null(0).to_numpy(), valid)
 
 
-def _cell(s: Any) -> Optional[str]:
-    v = s.to_list()[0]
-    if v is None:
-        return None
-    return v if type(v) is str else object_text(v)
-
-
 class PolarsSource(Source):
     def __init__(self, obj: Any, is_frame: bool) -> None:
         self.is_frame = is_frame
@@ -202,7 +195,8 @@ class PolarsSource(Source):
         return engine_column(self.columns[col], self._series(obj, col))
 
     def cell_text(self, obj: Any, row: int, col: int) -> Optional[str]:
-        return _cell(self._series(obj, col).slice(row, 1))
+        v = self._series(obj, col).slice(row, 1).to_list()[0]
+        return None if v is None else value_text(self.columns[col], v)
 
 
 class PolarsFrameAdapter(Adapter):

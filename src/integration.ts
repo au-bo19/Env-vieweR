@@ -260,6 +260,13 @@ async function runSettingsSuite(api: VarPaneApi, outPath: string): Promise<void>
   const tokenInHost = () => Object.values(process.env).includes(vars.VARPANE_TOKEN);
   try {
     check('injectProcessEnv off: the token is not in the process.env of the extension host', !tokenInHost());
+    // The folder of the suite (test/integration/run.mjs) sets injectProcessEnv to true and autoAttach to false.
+    const folderFile = vscode.workspace.workspaceFolders?.[0] && vscode.Uri.joinPath(vscode.workspace.workspaceFolders[0].uri, '.vscode', 'settings.json');
+    const folderSettings = folderFile ? JSON.parse(Buffer.from(await vscode.workspace.fs.readFile(folderFile)).toString('utf8')) : {};
+    const cfg = vscode.workspace.getConfiguration('envViewer');
+    check('the settings of the folder cannot turn injectProcessEnv on',
+      folderSettings['envViewer.nativeRepl.injectProcessEnv'] === true && cfg.get('nativeRepl.injectProcessEnv') === false && !tokenInHost());
+    check('the settings of the folder can turn jupyter.autoAttach off', cfg.get('jupyter.autoAttach') === false);
     check('disconnectedGraceSeconds applies', api.registry.graceMs === 7000, { graceMs: api.registry.graceMs });
     check('the budget settings apply', vars.VARPANE_MEMORY_RESERVE_MB === '4096' && vars.VARPANE_TOO_SLOW_S === '90');
     await vscode.workspace.getConfiguration('envViewer').update('memoryReserveMB', 2048, vscode.ConfigurationTarget.Global);

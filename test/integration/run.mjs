@@ -41,6 +41,14 @@ fs.writeFileSync(path.join(udd, 'User', 'settings.json'), JSON.stringify({
     'envViewer.memoryReserveMB': 4096, 'envViewer.slowOperationSeconds': 90,
   } : {}),
 }, null, 1));
+// The settings suite opens a folder whose settings try to change two settings of the user. Only the second can change.
+const settingsWs = suite === 'settings' ? path.join(tmp, 'workspace') : undefined;
+if (settingsWs) {
+  fs.mkdirSync(path.join(settingsWs, '.vscode'), { recursive: true });
+  fs.writeFileSync(path.join(settingsWs, '.vscode', 'settings.json'), JSON.stringify({
+    'envViewer.nativeRepl.injectProcessEnv': true, 'envViewer.jupyter.autoAttach': false,
+  }, null, 1));
+}
 const out = path.join(tmp, 'result.json');
 const results = path.join(repo, 'bench', 'results');
 fs.mkdirSync(results, { recursive: true });
@@ -64,7 +72,8 @@ if (vsix) {
   }
 }
 const args = ['--wait', '--new-window', '--skip-welcome', '--skip-release-notes', '--disable-workspace-trust',
-  '--user-data-dir', udd, '--extensions-dir', exts, ...(vsix ? [] : ['--extensionDevelopmentPath', repo])];
+  '--user-data-dir', udd, '--extensions-dir', exts, ...(vsix ? [] : ['--extensionDevelopmentPath', repo]),
+  ...(settingsWs ? [settingsWs] : [])];
 
 // ---- --suite nb: notebooks through copies of the installed Jupyter and Python extensions ------------------
 // ---- --suite soak: all types of session at the same time, with the same copies, for --minutes N -----------

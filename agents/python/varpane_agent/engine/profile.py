@@ -1,5 +1,5 @@
 """Column profiles for the filter widgets. They describe the full table, not the filtered view. The view
-keeps them for each column until the data changes.
+keeps them for each column until the user runs a command (viewjobs.start_profile).
 
 - range (numbers, dates, datetimes, durations, times): the minimum, the maximum, the missing count, and for
   floats the NaN count. 64-bit values as decimal strings, infinities as "Infinity" / "-Infinity".

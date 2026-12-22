@@ -58,7 +58,7 @@ function showStale(reason: StaleReason, canReapply = false): void {
   reopenBtn.textContent = reapply ? 'Reapply' : 'Reopen';
   reopenBtn.title = reapply ? 'Open the variable again and apply the sort and filter again' : 'Open the variable again';
   staleBox.title = reason === 'data_changed'
-    ? 'The variable now holds a different object; this tab still shows the old one.'
+    ? 'The variable now holds a different object; this tab shows the old one.'
     : reason === 'removed' ? 'The variable no longer exists in the session.'
       : reason === 'restarted' ? 'The session restarted. Reopen opens this variable in the new session.'
         : 'The table changed shape; reopen it to see the new rows.';

@@ -2,6 +2,7 @@
 
 agents/python/bootstrap/sitecustomize.py loads it when VARPANE_IPC is set:
 - start_repl() from sys.__interactivehook__ (terminal REPL: basic or _pyrepl);
+- start_ipython() when IPython in a terminal starts its prompt;
 - start_native_repl() in the Native REPL server of the Python extension (python_server.py).
 The injection snippet of the Jupyter bridge calls start_kernel(link_id) in an IPython kernel.
 attach(file) starts the agent by hand in any session ("Env vieweR: Attach to Session…" types the line).
@@ -70,7 +71,9 @@ def start_repl():
     global _agent
     try:
         if _agent is not None:
-            return _agent
+            if _agent.frontend() != "ipython":
+                return _agent
+            _stop_current("exit")  # `python -i -m IPython`: IPython ended, and now the plain REPL starts
         from . import log
         env = _env()
         if env is None:
@@ -163,6 +166,37 @@ def _start_ipython(shell, ipc: str, token: str, link_id):
     _quiet_warnings()
     agent.start()
     return agent
+
+
+def start_ipython():
+    """IPython in a terminal. The shim calls this function immediately before the first prompt."""
+    global _agent
+    try:
+        if _agent is not None:
+            return _agent
+        from . import log
+        env = _env()
+        if env is None:
+            return None
+        if not _gil_enabled():
+            log.warn("free-threaded Python: Env vieweR stays inactive (the table engine needs the GIL)")
+            return None
+        from .hooks import ipython_shell
+        shell = ipython_shell()
+        if shell is None:
+            log.warn("start_ipython: no IPython shell in this process; staying off")
+            return None
+        import sys
+        _agent = _start_ipython(shell, env[0], env[1], None)
+        log.info(f"started in IPython in a terminal ({type(shell).__name__}), Python {sys.version.split()[0]}")
+        return _agent
+    except BaseException:
+        try:
+            from . import log
+            log.exception("start_ipython failed")
+        except BaseException:
+            pass
+        return None
 
 
 def start_kernel(link_id):

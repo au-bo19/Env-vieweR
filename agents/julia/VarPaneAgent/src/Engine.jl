@@ -60,6 +60,25 @@ snap_bytes(s::CatSnap) = sizeof(s.ranks)
 unsortable_error(info, doing::AbstractString="sorted") =
     ProtoError("UNSUPPORTED", "This column can't be $doing: $(get(info, "name", "?")) holds mixed values.")
 
+"""
+The bytes that `snapshot` allocates for a column, for the memory check before it: 8 for each row and the missing
+bitmask, 4 for the ranks of a categorical (and approximately 100 for each level). Some columns make a new String
+for each row (SubString, Symbol, the lists of Arrow): the mean size of these comes from a sample of the rows.
+"""
+function snapshot_bytes(@nospecialize(v::AbstractVector), plan::ColPlan)
+    n = length(v)
+    plan.kind === :dict && return 4n + 100 * length(ref_pool(v))
+    plan.kind === :utf8 || return 8n + (eltype(v) === plan.elT ? 0 : cld(n, 8))
+    (n == 0 || (plan.elT === String && v isa Vector)) && return 8n
+    k = min(n, 256)
+    rows = view(v, [1 + (i * n) ÷ k for i in 0:k-1])
+    a, b = (_copy_as_strings!(Vector{Union{Missing,String}}(undef, k), rows) for _ in 1:2)
+    # The same String at two reads: the column holds it, and the snapshot copies only the reference.
+    # A new String has 16 bytes for its header and length, and a NUL. Its allocation is a multiple of 16
+    size(x, y) = x === missing || pointer(x) == pointer(y) ? 0 : cld(ncodeunits(x) + 17, 16) * 16
+    8n + cld(n * sum(size.(a, b)), k)
+end
+
 """Fills out[i] = f(i) for i in 1:n on the :default threads while this (REPL) thread waits without a yield, so
 that user code cannot start during this time. GC safepoints prevent a stop of the garbage collection.
 User threads can still run: `f` reads the vector of the user with bounds checks (never @inbounds). Thus a vector
@@ -175,6 +194,7 @@ function _copy_as_strings!(out::Vector{Union{Missing,String}}, v::V) where {V}
         x = isassigned(v, i) ? v[i] : missing
         out[i] = x === missing || x === nothing ? missing : x isa AbstractString ? String(x) : string(x)
     end
+    out
 end
 
 function _cat_snapshot(@nospecialize(v::AbstractVector), info::Dict{String,Any})
@@ -751,33 +771,48 @@ function parse_number(x)
     s = strip(x)
     s in ("Infinity", "+Infinity") && return Inf
     s == "-Infinity" && return -Inf
-    occursin(r"^[+-]?\d+$", s) && return tryparse(Int128, s)
-    occursin(NUMBER_RE, s) && return parse(Float64, s)
-    nothing
+    if occursin(r"^[+-]?\d+$", s)
+        i = tryparse(Int128, s)
+        i === nothing || return i  # past Int128: the nearest Float64, which is also past all integer columns
+    end
+    occursin(NUMBER_RE, s) ? _nearest_float(s) : nothing
 end
 
-"""The key of a number of the protocol domain for a column (nothing when it is outside all values).
-`round` is :up for a minimum, :down for a maximum (integer columns and fractional bounds)."""
-function bound_key(s::NumSnap, x, round::Symbol)
+"""The nearest Float64 of a decimal string, or nothing. The Float64 parse of Julia refuses "1e309" and "1e-400":
+as JavaScript and Python do, these are Inf and 0.0."""
+function _nearest_float(s::AbstractString)
+    x = tryparse(Float64, s)
+    x === nothing || return x
+    b = tryparse(BigFloat, s)
+    b === nothing ? nothing : Float64(b)
+end
+
+"""
+The (first, last) key of the values from `lo` to `hi` (nothing: no bound) in the protocol domain of a column. A
+range without a value is NO_KEYS: a bound past all values of the type never becomes the nearest value.
+"""
+function range_keys(s::NumSnap, lo, hi)
     if s.isfloat
-        return key64(Float64(x))
+        # NaN never matches: the last key is below the NaN key
+        return lo === nothing ? UInt64(0) : key64(Float64(lo)), hi === nothing ? KEY_NAN - 1 : key64(Float64(hi))
     end
-    if x isa AbstractFloat
-        isinf(x) && return x > 0 ? typemax(UInt64) : UInt64(0)
-        # Past all Int64 and UInt64 values, and possibly past Int128 (a minimum of 1e308 threw InexactError
-        # in a fuzz test)
-        abs(x) >= 2.0^64 && return x > 0 ? typemax(UInt64) : UInt64(0)
-        x = round === :up ? ceil(x) : floor(x)
-        x = Int128(x)
-    end
-    x = Int128(x)
-    if s.unsigned
-        x < 0 && return UInt64(0)
-        return x > typemax(UInt64) ? typemax(UInt64) : UInt64(x)
-    end
-    x < typemin(Int64) && return UInt64(0)
-    x > typemax(Int64) && return typemax(UInt64)
-    key64(Int64(x))
+    tmin, tmax = s.unsigned ? (Int128(0), Int128(typemax(UInt64))) : (Int128(typemin(Int64)), Int128(typemax(Int64)))
+    a = lo === nothing ? tmin : max(tmin, _int_bound(lo, ceil))
+    b = hi === nothing ? tmax : min(tmax, _int_bound(hi, floor))
+    a > b && return NO_KEYS
+    s.unsigned ? (UInt64(a), UInt64(b)) : (key64(Int64(a)), key64(Int64(b)))
+end
+const NO_KEYS = (UInt64(1), UInt64(0))
+
+"""A bound of an integer column: fractions are rounded inward (`round`). The values from 2^64 can also be past
+Int128 (a minimum of 1e308 threw InexactError in a fuzz test)."""
+_int_bound(x::Int128, round) = x
+_int_bound(x::Float64, round) = abs(x) >= 2.0^64 ? (x > 0 ? typemax(Int128) : typemin(Int128)) : Int128(round(x))
+
+"""The key of the values equal to x in an integer column, or nothing when no value can be equal to x."""
+function exact_key(s::NumSnap, x)
+    a, b = range_keys(s, x, x)
+    a == b ? a : nothing
 end
 
 abstract type RowPred end
@@ -896,12 +931,7 @@ function filter_pred(snap::Snap, f::Dict{String,Any})
         return KeySetPred(s, Set{UInt64}([UInt64(op == "is_true")]), false)
     elseif op == "range"
         s = snap::NumSnap
-        lo = get(f, "min", nothing) === nothing ? UInt64(0) : bound_key(s, parse_number(f["min"]), :up)
-        hi = get(f, "max", nothing) === nothing ? typemax(UInt64) : bound_key(s, parse_number(f["max"]), :down)
-        if s.isfloat
-            # NaN never matches: keep hi below the NaN key
-            hi = min(hi, KEY_NAN - 1)
-        end
+        lo, hi = range_keys(s, parse_number(get(f, "min", nothing)), parse_number(get(f, "max", nothing)))
         return RangePred(s, lo, hi, get(f, "include_missing", false) === true)
     elseif op == "in"
         vals = f["values"]
@@ -925,9 +955,9 @@ function filter_pred(snap::Snap, f::Dict{String,Any})
             y === nothing && continue
             if s.isfloat
                 push!(keys, key64(Float64(y)))
-            elseif y isa Int128 || (y isa Float64 && isinteger(y) && abs(y) < 2.0^63)
-                k = bound_key(s, Int128(y), :up)
-                bound_key(s, Int128(y), :down) == k && push!(keys, k)
+            else
+                k = exact_key(s, y)
+                k === nothing || push!(keys, k)
             end
         end
         return KeySetPred(s, keys, wm)
@@ -943,10 +973,10 @@ const PER_SECOND = Dict("s" => 1, "ms" => 1000, "us" => 1_000_000, "ns" => 1_000
 function parse_number_query(text::AbstractString)
     s = strip(text)
     occursin(NUMBER_RE, s) || return nothing
-    q = parse(Float64, s)
-    isinf(q) && return nothing
+    q = _nearest_float(s)
+    (q === nothing || isinf(q)) && return nothing
     m = match(r"[eE]([+-]?\d+)$", s)
-    ex = m === nothing ? 0 : parse(Int, m.captures[1])
+    ex = m === nothing ? 0 : Int(clamp(parse(BigInt, m.captures[1]), -10_000, 10_000))
     mant = m === nothing ? s : s[1:m.offset-1]
     dot = findfirst('.', mant)
     frac = dot === nothing ? 0 : length(mant) - dot
@@ -993,8 +1023,10 @@ function _civil_from_days(z::Int)
     (y + (m <= 2 ? 1 : 0), m, d)
 end
 
-"""The UTC ms of the local midnight at the start of day `days` in zone `tz` (TimeZones, when the session loaded
-it), or nothing. Without a zone, UTC midnight."""
+"""The UTC ms of the first instant of day `days` in zone `tz` (TimeZones, when the session loaded it), or nothing.
+Without a zone, UTC midnight. A clock change can skip the local midnight (the day starts where the gap ends) or
+repeat it (the first one). ZonedDateTime(local, zone) throws for these, so this function reads the wall time of
+UTC instants, which is always defined."""
 function local_midnight_ms(days::Int, tz)
     tz === nothing && return days * 86_400_000
     TZ = loaded(PKG_TIMEZONES)
@@ -1002,9 +1034,16 @@ function local_midnight_ms(days::Int, tz)
     (TZ === nothing || D === nothing) && return nothing
     try
         zone = Base.invokelatest(getglobal(TZ, :TimeZone), String(tz))
-        local_dt = Base.invokelatest(getglobal(D, :DateTime), 1970) + Base.invokelatest(getglobal(D, :Day), days)
-        z = Base.invokelatest(getglobal(TZ, :ZonedDateTime), local_dt, zone)
-        return reinterpret(Int64, getfield(z, :utc_datetime)) - DATETIME_EPOCH_MS
+        DT = getglobal(D, :DateTime)
+        midnight = days * 86_400_000 + DATETIME_EPOCH_MS
+        # the first instant with a wall time from midnight. All offsets are less than 24 hours
+        lo, hi = midnight - 86_400_000, midnight + 86_400_000
+        while hi - lo > 1
+            mid = (lo + hi) >> 1
+            z = Base.invokelatest(getglobal(TZ, :ZonedDateTime), reinterpret(DT, mid), zone; from_utc=true)
+            reinterpret(Int64, Base.invokelatest(DT, z)) >= midnight ? (hi = mid) : (lo = mid)
+        end
+        return hi - DATETIME_EPOCH_MS
     catch
         return nothing
     end
@@ -1024,8 +1063,8 @@ function search_pred(snaps::Vector{Snap}, text::String, cs::Bool)
             push!(preds, StrPred(s, m, false))
         elseif s isa NumSnap && num !== nothing && lt in INT_TYPES
             num[2] === nothing && continue
-            k = bound_key(s, num[2], :up)
-            bound_key(s, num[2], :down) == k || continue
+            k = exact_key(s, num[2])
+            k === nothing && continue
             push!(preds, KeySetPred(s, Set{UInt64}([k]), false))
         elseif s isa NumSnap && num !== nothing && s.isfloat
             lo, hi = num[1] - num[3], num[1] + num[3]

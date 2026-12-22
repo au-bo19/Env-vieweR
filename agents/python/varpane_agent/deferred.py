@@ -6,6 +6,8 @@ ReqCtx (agent.py makes one for each request):
     progress(done, total, phase)     sends a progress event for this request
     later(fn)                   runs fn() on the worker thread when the session is idle, and replies with
                                 its (result, parts) or its ProtoError: for pages that waited for a job
+    undo                        set by a handler that changes state for the client (a new view, the baseline of
+                                the list): agent.py calls it when the client does not get the result
 """
 from __future__ import annotations
 
@@ -30,6 +32,7 @@ class ReqCtx:
         self._reply = reply
         self._progress = progress
         self._later = later
+        self.undo: Optional[Callable[[], None]] = None
         self.replies: list = []
         self.events: list = []
 

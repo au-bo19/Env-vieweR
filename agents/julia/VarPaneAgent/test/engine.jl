@@ -338,6 +338,45 @@ end
         delete!(NS6, :tf)
     end
 
+    @testset "bounds and values outside the range of the column type" begin
+        # A maximum of -1 on an unsigned column found the zeros: the bound became the nearest value of the type.
+        days(d) = Dates.value(d) - E.DATE_EPOCH_DAYS
+        cols = Any[[T[typemin(T), 0, 1, 100, typemax(T) - 1, typemax(T)] for T in (Int8, Int16, Int32, Int64, UInt8, UInt16, UInt32, UInt64)];
+            [Union{Missing,UInt64}[0, missing, 3, typemax(UInt64)], Union{Missing,Int64}[typemin(Int64), missing, 0, typemax(Int64)],
+                Float64[-Inf, -1, 0, 1, Inf, NaN], [Date(1969, 12, 31), Date(1970), Date(2024)], [DateTime(1969), DateTime(1970), DateTime(2024)],
+                [Time(0), Time(12), Time(23, 59)], [Nanosecond(typemin(Int64)), Nanosecond(0), Nanosecond(typemax(Int64))]]]
+        val(x) = x isa AbstractFloat ? Float64(x) : BigInt(x isa Date ? days(x) : x isa DateTime ? Dates.value(x) - E.DATETIME_EPOCH_MS :
+            x isa Union{Time,Nanosecond} ? Dates.value(x) : x)
+        num(b) = b isa Int ? BigInt(b) : b isa Float64 ? b : b in ("Infinity", "1e309") ? Inf : b in ("-Infinity", "-1e309") ? -Inf :
+            occursin(r"^-?\d+$", b) ? parse(BigInt, b) : parse(Float64, b)
+        bounds = Any[-1, 0, 1, 300, -300, 70_000, -70_000, -0.5, 0.5, 254.5, 255.5, -1e19, 2.0^63, -2.0^63, 2.0^64, 1e19, 1e300, -1e300, Inf, -Inf,
+            "Infinity", "-Infinity", "1e309", "-1e309", "-1", "-0.5", "9223372036854775807", "9223372036854775808", "-9223372036854775808",
+            "-9223372036854775809", "18446744073709551615", "18446744073709551616", "9"^45, "-" * "9"^45]
+        for v in cols
+            snap = E.snapshot(v, E.column_plan("c", v)...)
+            got(f...) = [E.filter_pred(snap, Dict{String,Any}("col" => 0, f...))(i) for i in eachindex(v)]
+            bad = Any[]
+            for b in bounds, wm in (false, true)
+                want(p) = [x === missing ? wm : (x isa AbstractFloat && isnan(x)) ? false : p(val(x)) for x in v]
+                got("op" => "range", "min" => b, "include_missing" => wm) == want(>=(num(b))) || push!(bad, ("min", b))
+                got("op" => "range", "max" => b, "include_missing" => wm) == want(<=(num(b))) || push!(bad, ("max", b))
+                got("op" => "range", "min" => b, "max" => b, "include_missing" => wm) == want(==(num(b))) || push!(bad, ("both", b))
+                got("op" => "in", "values" => wm ? Any[b, nothing] : Any[b]) == want(==(num(b))) || push!(bad, ("in", b))
+            end
+            @test (eltype(v), bad) == (eltype(v), [])
+        end
+        # through the view, and the search
+        NS6[:tz] = (u=UInt8[0, 1, 0, 255], v=UInt64[0, 5, 0, typemax(UInt64)])
+        vid = open6("tz")
+        for c in (0, 1), b in (-1, "-1", "-Infinity")
+            @test call6("set_filter", Dict("view_id" => vid, "filters" => Any[Dict{String,Any}("col" => c, "op" => "range", "max" => b)]))["nrows_visible"] == 0
+        end
+        for (q, k) in (("-1", 0), ("0", 2), ("18446744073709551616", 0), ("18446744073709551615", 1), ("1e309", 0), ("1e-400", 2))
+            @test call6("set_filter", Dict("view_id" => vid, "filters" => Any[], "search" => Dict{String,Any}("text" => q)))["nrows_visible"] == k
+        end
+        delete!(NS6, :tz)
+    end
+
     @testset "a search that the user types gradually is equal to the direct search" begin
         NS6[:tg] = (s=Union{Missing,String}["a31", "3", missing, "x", "2024-01-01", "ab"], i=Int64[1, 3, 31, 31, 5, 6],
             f=Union{Missing,Float64}[31.2, NaN, 3.0, missing, 3.14, 7], d=[Date(2024, 1, k) for k in 1:6],
@@ -354,6 +393,30 @@ end
             @test visible6(vid) == want
         end
         delete!(NS6, :tg)
+    end
+
+    @testset "a filter after a command examines the current data" begin
+        x = [1.0, 2.0, 9.0]
+        NS6[:inplace] = (x=x, s=["a", "b", "abc"])
+        vid = open6("inplace")
+        atleast(m) = Any[Dict{String,Any}("col" => 0, "op" => "range", "min" => m)]
+        rows(filters; kw...) = call6("set_filter", Dict{String,Any}("view_id" => vid, "filters" => filters, (String(k) => v for (k, v) in kw)...))["nrows_visible"]
+        for second in (5, 6), sorted in (false, true)
+            x .= [1.0, 2.0, 9.0]
+            S6.generation += 1
+            @test rows(Any[]) == 3
+            @test rows(atleast(5)) == 1
+            x .= [7.0, 8.0, 9.0]
+            S6.generation += 1
+            sorted && @test sort6(vid, [(1, true, true)]) isa Dict  # it keeps the old mask, not from this generation
+            @test rows(atleast(second)) == 3
+        end
+        @test rows(Any[]; search=Dict{String,Any}("text" => "ab")) == 1
+        NS6[:inplace].s .= ["abc", "abcd", "abc"]
+        @test rows(Any[]; search=Dict{String,Any}("text" => "abc")) == 1  # the same generation: only the old rows
+        S6.generation += 1
+        @test rows(Any[]; search=Dict{String,Any}("text" => "abc")) == 3
+        delete!(NS6, :inplace)
     end
 
     @testset "narrows: true only when each new row is also an old row" begin
@@ -446,7 +509,18 @@ end
         vals = [l["value"] for l in r["levels"]]
         @test vals == many[1:E.MAX_LEVELS]  # not complete: the first 1,000 found, without counts (the reference)
         @test !haskey(r["levels"][1], "count")
-        delete!(NS6, :tp); delete!(NS6, :tp2)
+        # used again only before the next command, which can change values in place
+        x = [1, 2, 3]
+        NS6[:tp3] = (x=x,)
+        vid3 = open6("tp3")
+        p3() = call6("column_profile", Dict("view_id" => vid3, "col" => 0, "kind" => "range"))["max"]
+        @test p3() == "3"
+        x[1] = 9
+        @test p3() == "3"
+        S6.generation += 1
+        @test p3() == "9"
+        @test length(S6.views.views[vid3].profiles) == 1
+        delete!(NS6, :tp); delete!(NS6, :tp2); delete!(NS6, :tp3)
     end
 
     @testset "allocations of the lean paths (approximately 7 B/row)" begin
@@ -475,6 +549,75 @@ end
         E.evaluate(j, E.RowPred[pred], n, nothing, "filter")
         a = @allocated E.evaluate(j, E.RowPred[pred], n, nothing, "filter")
         @test a < n ÷ 8 + (1 << 20)  # the mask
+    end
+
+    @testset "the memory estimate counts the snapshots of all columns" begin
+        n = 90_000  # below 100,000 rows, a job does not change the time rates of the later tests
+        mis(v) = (w = Vector{Union{Missing,eltype(v)}}(v); w[1:7:end] .= missing; w)
+        strs = ["item " * string(k) for k in 1:n]
+        t = (i=collect(1:n), f=mis(rand(Xoshiro(6), n)), s=strs, m=mis(strs), b=isodd.(1:n) .== true, d=mis(Date(2000) .+ Day.(mod.(1:n, 99))),
+            y=Symbol.("s", mod.(1:n, 50)), u=SubString.(strs, 3))
+        real = Dict{Symbol,Int}()
+        for (name, v) in pairs(t)
+            plan, info = E.column_plan("c", v)
+            E.snapshot(v, plan, info)
+            real[name] = @allocated E.snapshot(v, plan, info)
+            # (Julia 1.10 counts the short strings of `y` and `u` without the unused end of their memory: 25% less)
+            @test real[name] / 1.05 < E.snapshot_bytes(v, plan) < real[name] * (name in (:y, :u) ? 1.3 : 1.05)
+        end
+        @test E.snapshot_bytes(Int[], first(E.column_plan("c", Int[]))) == 0
+        @test E.snapshot_bytes(SubString{String}[], first(E.column_plan("c", SubString{String}[]))) == 0
+        NS6[:tm] = t
+        vid = open6("tm")
+        col(name) = findfirst(==(name), keys(t)) - 1
+        """The needed_bytes of the refusal when `avail` bytes are free after the reserve, or nothing (it fits)."""
+        function needed(method, p, avail=0)
+            E.MEMORY_OVERRIDE[] = () -> (4 << 30, (1 << 30) + avail)
+            try
+                S6.ctx = E.ReqCtx(1)
+                r = first(E.handle(S6, method, Dict{String,Any}("view_id" => vid, p...)))
+                @test r === E.DEFERRED && timedwait(() -> !isempty(S6.ctx.replies), 60.0) === :ok
+                return nothing
+            catch e
+                e isa E.ProtoError && e.code == "TOO_LARGE" || rethrow()
+                return e.detail["needed_bytes"]
+            finally
+                E.MEMORY_OVERRIDE[] = nothing
+            end
+        end
+        for ks in ([:i], [:f], [:s], [:i, :f], [:b, :m], [:i, :f, :s], [:b, :d, :m], [:y, :u])
+            p = ["keys" => keys6([(col(k) + 1, false, true) for k in ks])]
+            est = needed("set_sort", p)
+            # the snapshots, and 7 to 12 B/row for the job
+            @test sum(k -> real[k], ks) + 7n < est < sum(k -> real[k], ks) * (:u in ks ? 1.3 : 1.05) + 12.5n
+            @test needed("set_sort", p, est - 1) == est
+            @test needed("set_sort", p, est) === nothing
+        end
+        rng_f(k) = Dict{String,Any}("col" => col(k), "op" => "not_missing")
+        for ks in ([:i], [:f, :s], [:i, :u, :m])
+            est = needed("set_filter", ["filters" => Any[rng_f(k) for k in ks]])
+            @test sum(k -> real[k], ks) + 4n < est < sum(k -> real[k], ks) * (:u in ks ? 1.3 : 1.05) + 7.5n
+        end
+        # the search takes one snapshot at a time: the largest counts
+        est = needed("set_filter", ["filters" => Any[], "search" => Dict{String,Any}("text" => "7")])
+        @test real[:u] + 4n < est < 1.3 * real[:u] + 7.5n
+        # a profile: only its snapshot
+        for k in (:i, :s, :u)
+            p = ["col" => col(k), "kind" => k === :i ? "range" : "levels"]
+            est = needed("column_profile", p)
+            @test est == E.snapshot_bytes(t[k], first(E.column_plan("c", t[k])))
+            @test needed("column_profile", p, est) === nothing
+        end
+        # a clear is never refused, because of memory or time
+        @test needed("set_sort", ["keys" => keys6([(col(:i) + 1, false, true)])], 1 << 30) === nothing
+        @test needed("set_filter", ["filters" => Any[rng_f(:f)]], 1 << 30) === nothing
+        @test needed("set_sort", ["keys" => Any[]]) === nothing
+        E.reset_rates!()
+        lock(() -> (E.RATES[:filter] = 1e6), E.RATES_LOCK)
+        @test needed("set_filter", ["filters" => Any[], "search" => Dict{String,Any}("text" => "")]) === nothing
+        @test S6.ctx.replies[1][1]["nrows_visible"] == n
+        E.reset_rates!()
+        delete!(NS6, :tm)
     end
 
     @testset "cooperative jobs give the same order" begin

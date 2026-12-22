@@ -81,6 +81,45 @@ class KernelHooksTest(unittest.TestCase):
         self.assertNotIn("IPython", sys.modules, "looking must not import IPython")
 
 
+class NativeReplHiddenNames(unittest.TestCase):
+    def test_only_the_functions_of_the_server_under_their_own_name(self):
+        server = {"json": json, "Path": os.PathLike}
+        exec("def input(): pass\ndef other(): pass", server)
+        user = {}
+        exec("def f(): pass\ndef input(): pass", user)
+        h = hooks.NativeReplHooks(lambda: None, lambda: None)
+        self.assertFalse(h.is_hidden("input", server["input"]), "before the wrap")
+        h.server = server
+        self.assertTrue(h.is_hidden("input", server["input"]))
+        for name, obj in (("input", user["input"]), ("input", 5), ("f", user["f"]), ("my_input", server["input"]),
+                          ("json", json), ("Path", os.PathLike), ("x", 1)):
+            self.assertFalse(h.is_hidden(name, obj), name)
+
+    def test_the_events_of_an_execution_that_started_before_the_wrap(self):
+        seen, gate, h = [], threading.Event(), hooks.NativeReplHooks(lambda: None, lambda: None)
+
+        def on_busy():
+            seen.append("busy")
+            gate.set()
+        h.on_idle, h.on_busy = lambda: seen.append("idle"), on_busy
+
+        def execute():
+            t.start()
+            self.assertTrue(gate.wait(10))
+            seen.append("end")
+        t = threading.Thread(target=h._follow_first, args=(execute.__code__,), daemon=True)
+        execute()
+        t.join(10)
+        self.assertEqual(seen, ["busy", "end", "idle", "idle"], "the last idle event is for a missed execution")
+
+    def test_the_wrapper_takes_over(self):
+        seen = []
+        h = hooks.NativeReplHooks(lambda: seen.append("idle"), lambda: seen.append("busy"))
+        h._called = True
+        h._follow_first(None)
+        self.assertEqual(seen, [], "no idle event during an execution that the wrapper reported")
+
+
 class RunCodeFrameCheck(unittest.TestCase):
     def _compiled(self, filename, name="run_code"):
         g = {}
