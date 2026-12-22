@@ -35,7 +35,7 @@ A full run takes approximately 9 minutes.
 
 **Scratch environments**
 
-- `npm run py:venvs` makes the Python venvs in `.venvs/` with uv: `py310-old` (pandas 2, polars 1, numpy 1), `py314-new` (pandas 3, polars 2, numpy 2, pyarrow), `py314-nopa` (no pyarrow), and the kernel venvs `py314-kernel` and `py39-kernel` (ipykernel).
+- `npm run py:venvs` makes the Python venvs in `.venvs/` with uv: `py310-old` (pandas 2, polars 1, numpy 1, DuckDB 1), `py314-new` (pandas 3, polars 2, numpy 2, pyarrow, DuckDB 2), `py314-nopa` (DuckDB 2, no pyarrow), and the kernel venvs `py314-kernel` and `py39-kernel` (ipykernel).
 - `npm run jl:env` makes the Julia environments in `.cache/julia-depot/environments/`: `varpane-test` (DataFrames, CategoricalArrays, PooledArrays, Tables, Arrow, TimeZones and more) and `varpane-kernel` (IJulia).
 
 If an environment is not there, the tests that need it do not run.
@@ -54,7 +54,7 @@ If an environment is not there, the tests that need it do not run.
 | Command | What it does |
 | --- | --- |
 | `npm run integration` | The main checks: the mock agent, Python and Julia sessions, the grid, sorts and filters |
-| `npm run integration -- --suite preview` | The previews of lazy queries, with a real polars session (some seconds) |
+| `npm run integration -- --suite preview` | The previews of lazy queries, with real polars and DuckDB (some seconds) |
 | `npm run integration -- --suite nb` | Notebooks and the Interactive Window, through copies of the installed Jupyter and Python extensions. The window takes the focus for the Jupyter access dialog |
 | `npm run integration -- --suite soak --minutes N` | The soak test: all kinds of sessions at the same time, with random actions. `--seed N` repeats a run |
 | `npm run integration -- --vsix <file>` | The main checks on an installed VSIX (`npm run package -- --test` makes it) |

@@ -16,7 +16,7 @@ sys.path.insert(0, os.path.join(HERE, "support"))
 
 from varpane_agent import config  # noqa: E402
 from varpane_agent.deferred import DEFERRED, ReqCtx  # noqa: E402
-from varpane_agent.engine import lazy  # noqa: E402
+from varpane_agent.engine import lazy, lazy_polars  # noqa: E402
 from varpane_agent.errors import ProtoError  # noqa: E402
 from varpane_agent.service import Service  # noqa: E402
 
@@ -111,7 +111,7 @@ class Preview(Base):
             self.s.handle("open_view", {"path": [{"name": "q"}]})
         self.assertEqual(calls, [])
         v = self.preview()
-        self.assertEqual((v["nrows"], v["ncols"], v["preview"]), (config.PREVIEW_ROWS, 1, {"complete": False}))
+        self.assertEqual((v["nrows"], v["ncols"], v["preview"]), (config.PREVIEW_ROWS, 1, {"complete": False, "collect_call": "collect()"}))
         self.assertEqual(len(calls), 1)
         h, _ = self.s.handle("get_page", {"view_id": v["view_id"], "row_start": 990, "row_count": 100, "columns": [0]})
         self.assertEqual((h["row_count"], h["nrows_visible"]), (10, config.PREVIEW_ROWS))
@@ -124,7 +124,7 @@ class Preview(Base):
         for n in (0, 7):
             self.ns["q"] = pl.LazyFrame({"a": range(7)}).filter(pl.col.a < n)
             v = self.preview()
-            self.assertEqual((v["nrows"], v["preview"]), (n, {"complete": True}))
+            self.assertEqual((v["nrows"], v["preview"]), (n, {"complete": True, "collect_call": "collect()"}))
             r = self.estimate(v)
             self.assertEqual((r["complete"], r["nrows"]), (True, n))
 
@@ -256,14 +256,14 @@ class Estimate(Base):
 
     def test_the_plan_check_refuses_what_it_does_not_know(self):
         ok = 'SELECT [col("a").str.len_bytes().alias("x")]\n  FILTER [(col("sort(")) > (5)]\n  FROM\n    DF ["a"]; PROJECT["a"] 1/1 COLUMNS'
-        self.assertTrue(lazy._simple(ok))
+        self.assertTrue(lazy_polars._simple(ok))
         for bad in ("SORT BY [col(\"a\")]", "SOMETHING NEW", 'SELECT [col("a").python_udf()]', 'SELECT [col("a").sort()]',
                     'SELECT [col("a").str.join()]', "INNER JOIN:"):
-            self.assertFalse(lazy._simple(ok + "\n" + bad), bad)
-        self.assertTrue(lazy._from_metadata('SELECT [len()]\n  DF ["a"]; PROJECT[] 0/1 COLUMNS'))
-        self.assertFalse(lazy._from_metadata('SELECT [(col("a") > 5).sum().alias("len")]\n  DF ["a"]; PROJECT["a"] 1/1 COLUMNS'))
-        self.assertTrue(lazy._remote("  Parquet SCAN [s3://bucket/a.parquet]"))
-        self.assertFalse(lazy._remote("  Parquet SCAN [C:/a.parquet]"))
+            self.assertFalse(lazy_polars._simple(ok + "\n" + bad), bad)
+        self.assertTrue(lazy_polars._from_metadata('SELECT [len()]\n  DF ["a"]; PROJECT[] 0/1 COLUMNS'))
+        self.assertFalse(lazy_polars._from_metadata('SELECT [(col("a") > 5).sum().alias("len")]\n  DF ["a"]; PROJECT["a"] 1/1 COLUMNS'))
+        self.assertTrue(lazy_polars._remote("  Parquet SCAN [s3://bucket/a.parquet]"))
+        self.assertFalse(lazy_polars._remote("  Parquet SCAN [C:/a.parquet]"))
 
     def test_the_time_limit(self):
         limit = config.ESTIMATE_LIMIT_S

@@ -1198,7 +1198,7 @@
         },
         "previewable": {
           "type": "boolean",
-          "description": "A lazy query: the table viewer can show its first rows (open_view with `preview`), which runs the query. If absent, false."
+          "description": "A lazy query: the table viewer can show its first rows (open_view with `preview`), which runs the query, or it tells why there is no preview. If absent, false."
         }
       },
       "required": [
@@ -1291,17 +1291,8 @@
           }
         },
         "preview": {
-          "type": "object",
-          "properties": {
-            "complete": {
-              "type": "boolean"
-            }
-          },
-          "required": [
-            "complete"
-          ],
-          "additionalProperties": false,
-          "description": "Only for a preview. `complete`: the query has no more rows than the preview."
+          "$ref": "#/definitions/PreviewInfo",
+          "description": "Only for a preview."
         }
       },
       "required": [
@@ -1396,6 +1387,23 @@
         "us",
         "ns"
       ]
+    },
+    "PreviewInfo": {
+      "type": "object",
+      "properties": {
+        "complete": {
+          "type": "boolean",
+          "description": "The query has no more rows than the preview."
+        },
+        "collect_call": {
+          "type": "string",
+          "description": "The method that gives the user all rows as a table, for example \"collect()\". Text for the user, never a command to run."
+        }
+      },
+      "required": [
+        "complete"
+      ],
+      "additionalProperties": false
     },
     "PageHeader": {
       "type": "object",

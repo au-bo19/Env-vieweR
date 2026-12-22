@@ -11,11 +11,15 @@ const rows = (n: number) => `${count(n)} row${n === 1 ? '' : 's'}`;
 
 export const PREVIEW_RUNNING = 'Running the query for a preview…';
 export const PREVIEW_FAILED = 'No preview to show.';
+/** The method that gives all rows (PreviewInfo.collect_call), when the agent does not tell it. */
+export const COLLECT_CALL = 'collect()';
 /** The tooltips keep the details out of the banner. */
-export const PREVIEW_TITLE = 'Sort, filter and search use only these rows. To see all rows, collect the lazy object into a variable and open that variable.';
-export const COUNT_TITLE = 'Does about the same work as collect(): it runs the full query in your session, which can take as long and use a lot of memory. The rows are not kept.';
+export const previewTitle = (call?: string) =>
+  `Sort, filter and search use only these rows. To see all rows, collect the lazy object into a variable${call ? ` with ${call}` : ''} and open that variable.`;
+export const countTitle = (call = COLLECT_CALL) =>
+  `Does about the same work as ${call}: it runs the full query in your session, which can take as long and use a lot of memory. The rows are not kept.`;
 /** Next to the buttons that run the full query. */
-export const COUNT_NOTE = 'Runs the full query, like collect()';
+export const countNote = (call = COLLECT_CALL) => `Runs the full query, like ${call}`;
 
 const SIZE = 'Estimated size when collected:';
 
@@ -26,7 +30,7 @@ export function previewText(nrows: number, complete: boolean): string {
 }
 
 /** The text about the full result, the label of the button after it (null: no button), and a note about the cost of the button. */
-export function previewSizeText(s: PreviewSize): { text: string; button: string | null; note?: string; error?: boolean } {
+export function previewSizeText(s: PreviewSize, call = COLLECT_CALL): { text: string; button: string | null; note?: string; error?: boolean } {
   switch (s.state) {
     case 'running':
       return s.full
@@ -35,13 +39,13 @@ export function previewSizeText(s: PreviewSize): { text: string; button: string 
     case 'done':
       return { text: s.bytes === undefined ? `${SIZE} ${rows(s.nrows)}` : `${SIZE} ${formatBytes(s.bytes)} (${rows(s.nrows)})`, button: null };
     case 'partial':
-      return { text: `${SIZE} at least ${s.bytes === undefined ? rows(s.nrows) : `${formatBytes(s.bytes)} (${count(s.nrows)}+ rows)`}`, button: 'Count all rows', note: COUNT_NOTE };
+      return { text: `${SIZE} at least ${s.bytes === undefined ? rows(s.nrows) : `${formatBytes(s.bytes)} (${count(s.nrows)}+ rows)`}`, button: 'Count all rows', note: countNote(call) };
     case 'unknown':
-      return { text: `${SIZE} unknown`, button: 'Run query to estimate', note: COUNT_NOTE };
+      return { text: `${SIZE} unknown`, button: 'Run query to estimate', note: countNote(call) };
     case 'failed':
       return {
         text: s.code === 'BUSY' ? 'The session is busy; try again when it finishes.' : errorText('preview', s.code, s.message).text,
-        button: 'Try again', note: COUNT_NOTE, error: true,
+        button: 'Try again', note: countNote(call), error: true,
       };
   }
 }

@@ -6,7 +6,7 @@
  * The extension adds the epoch of the latest `ready` to its replies, and each side discards messages of a
  * different epoch. Thus a reloaded webview never gets replies to requests that it did not send.
  */
-import type { ColumnInfo, ErrorCode, ErrorDetail, Filter, LevelsProfile, PageHeader, RangeProfile, SortKey, ViewChangeResult } from '../../protocol/types.ts';
+import type { ColumnInfo, ErrorCode, ErrorDetail, Filter, LevelsProfile, PageHeader, PreviewInfo, RangeProfile, SortKey, ViewChangeResult } from '../../protocol/types.ts';
 
 export type GridSessionState = 'idle' | 'busy' | 'disconnected';
 
@@ -96,8 +96,8 @@ export interface InitMsg {
   capabilities: string[];
   /** The sort and filter of the agent view (after a hide and show, a Reopen or a re-apply). */
   applied: AppliedView;
-  /** The view has only the first rows of a lazy query. `complete`: the query has no more rows. */
-  preview?: { complete: boolean };
+  /** The view has only the first rows of a lazy query. */
+  preview?: PreviewInfo;
 }
 
 /** The size of the full result of a preview (estimate_collect), after init and at each change. */

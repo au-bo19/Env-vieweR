@@ -124,9 +124,11 @@ class Service:
         obj, derived = lookup(self.namespace(), path)
         ti = type_info(type(obj))
         if preview:
-            if not lazy.previewable(ti):
+            provider = lazy.provider(ti)
+            if provider is None:
                 raise unsupported(f"A {ti.type_name} has no preview.")
-            lazy.start_preview(obj, lambda df: self.views.open_preview(list(path), obj, df), self.ctx, self._track)
+            lazy.start_preview(provider, obj, self.namespace(), lambda t: self.views.open_preview(list(path), obj, t, provider),
+                               self.ctx, self.busy_check, self._track)
             return DEFERRED
         a = ti.adapter
         if a is None or not a.info(obj).get("viewable"):
@@ -225,7 +227,7 @@ class Service:
         obj = v.origin()
         if obj is None:
             raise ProtoError("STALE", "The variable was removed.")
-        lazy.start_estimate(v, obj, bool(full), self.ctx, self.busy_check, self._track)
+        lazy.start_estimate(v, v.provider, obj, bool(full), self.ctx, self.busy_check, self._track)
         return DEFERRED
 
     def m_estimate_size(self, p: Dict[str, Any]) -> Any:

@@ -222,7 +222,7 @@ export interface VarInfo {
   has_children: boolean;
   /** The table viewer can open this value. */
   viewable: boolean;
-  /** A lazy query: the table viewer can show its first rows (open_view with `preview`), which runs the query. If absent, false. */
+  /** A lazy query: the table viewer can show its first rows (open_view with `preview`), which runs the query, or it tells why there is no preview. If absent, false. */
   previewable?: boolean;
 }
 
@@ -427,8 +427,14 @@ export interface OpenViewResult {
   nrows: Count;
   ncols: Count;
   columns: ColumnInfo[];
-  /** Only for a preview. `complete`: the query has no more rows than the preview. */
-  preview?: { complete: boolean };
+  /** Only for a preview. */
+  preview?: PreviewInfo;
+}
+export interface PreviewInfo {
+  /** The query has no more rows than the preview. */
+  complete: boolean;
+  /** The method that gives the user all rows as a table, for example "collect()". Text for the user, never a command to run. */
+  collect_call?: string;
 }
 
 export interface GetPageParams {

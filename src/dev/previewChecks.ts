@@ -1,5 +1,5 @@
 /**
- * Integration checks of the previews of lazy queries, with a real polars session in a terminal: the pane offers the
+ * Integration checks of the previews of lazy queries, with real polars and DuckDB in a terminal: the pane offers the
  * preview, the tab shows the banner and the size of the full result, a costly query waits for the user, and the
  * messages of a failed query and of a changed variable.
  */
@@ -12,7 +12,7 @@ type Check = (name: string, ok: boolean, detail?: unknown) => void;
 export async function runPreviewChecks(api: VarPaneApi, res: Record<string, unknown>, check: Check): Promise<void> {
   const py = pythonForChecks();
   if (!py) {
-    check('preview checks: a Python with polars (VARPANE_INT_PYTHON)', false, 'not found: run node scripts/py-venvs.mjs');
+    check('preview checks: a Python with polars and DuckDB 2 (VARPANE_INT_PYTHON)', false, 'not found: run node scripts/py-venvs.mjs');
     return;
   }
   const demand = api.registry.demandListing();
@@ -51,6 +51,32 @@ export async function runPreviewChecks(api: VarPaneApi, res: Record<string, unkn
     check('a changed query shows a note and runs again only after Reopen', f.ok && same.nrows === 1000 && h.ok
       && h.snap!.preview!.button === null && h.snap!.preview!.text === 'Showing a preview of this lazy object (all 90 rows).', { after: h.snap?.preview, nrows: h.snap?.nrows });
     t.dispose();
+
+    term.sendText("import duckdb; dc = duckdb.connect(); dq = dc.sql(\"SELECT range a, 'text' t FROM range(500000) WHERE range >= 10\"); dslow = dc.sql('SELECT sum(x.range * y.range) s FROM range(60000) x, range(4000000) y')");
+    const duck = await waitForVars(api, s, ['dq', 'dslow'], 60000);
+    check('the pane offers a preview of a DuckDB relation', duck && s.vars.get('dq')?.previewable === true && s.vars.get('dq')?.summary === 'DuckDBPyRelation (not evaluated)', s.vars.get('dq'));
+    const q = api.tables.open(s, s.vars.get('dq')!);
+    const i = await waitForSnapshot(q, (x) => x.initialized && !x.blank && !!x.preview?.size.includes('499,990'), 20000);
+    check('a DuckDB relation shows 1,000 rows and the size of the full result', i.ok && i.snap!.nrows === 1000 && i.snap!.sample[0]?.[0] === '10'
+      && /^Estimated size when collected: [\d.]+ MB \(499,990 rows\)$/.test(i.snap!.preview!.size), { ...i.snap?.preview, sample: i.snap?.sample[0] });
+    q.dispose();
+
+    term.sendText("dgroup = dq.group_by('t')");
+    const grouped = await waitForVars(api, s, ['dgroup'], 10000);
+    const n = api.tables.open(s, s.vars.get('dgroup')!);
+    const k = await waitForSnapshot(n, (x) => /no rows/.test(x.statusText), 20000);
+    check('a DuckDB object without a preview tells the reason', grouped && k.ok && k.snap!.statusText.startsWith('A grouped relation has no rows.')
+      && k.snap!.preview!.text === 'No preview to show.' && !k.snap!.logsLink, { status: k.snap?.statusText, preview: k.snap?.preview });
+    n.dispose();
+
+    const slow = api.tables.open(s, s.vars.get('dslow')!);
+    await new Promise((r) => setTimeout(r, 1000));
+    const before = Date.now();
+    term.sendText("answer = dc.execute('SELECT 42').fetchall()");
+    const answered = await waitForVars(api, s, ['answer'], 10000);
+    check('a command on the connection of a slow DuckDB preview runs immediately', answered && s.vars.get('answer')?.summary === '[(42,)]' && Date.now() - before < 5000,
+      { answer: s.vars.get('answer')?.summary, ms: Date.now() - before });
+    slow.dispose();
   } finally {
     demand.dispose();
     term.sendText('exit()');

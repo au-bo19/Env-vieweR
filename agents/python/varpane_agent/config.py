@@ -76,6 +76,8 @@ GET_CELL_MAX_BYTES = 1024 * 1024   # the limit for max_bytes of get_cell
 # ---- rule 4: lazy queries run only for a preview that the user asked for -----------------------
 PREVIEW_ROWS = 1000           # the rows of a preview
 ESTIMATE_LIMIT_S = 2.0        # the time limit of the size estimate that comes with each preview
+DUCKDB_LIMIT_S = 0.5          # the same for DuckDB, which refuses other work on the connection during this time
+GIVE_BACK_S = 0.2             # before a command of the user: the maximum wait for a DuckDB query of the agent to stop
 
 # ---- rule 9: disconnects -----------------------------------------------------------------------
 RECONNECT_DELAYS_S = (0.25, 0.5, 1.0, 2.0, 4.0, 8.0, 15.0, 30.0)  # then every 30 s

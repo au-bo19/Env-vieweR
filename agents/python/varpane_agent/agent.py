@@ -23,6 +23,7 @@ from typing import Any, Callable, Dict, Optional
 
 from . import __version__, config, log
 from .deferred import DEFERRED, ReqCtx
+from .engine.lazy_duckdb import give_back_connections
 from .errors import ProtoError, bad_request, busy, cancelled
 from .hooks import user_code_running
 from .protocol import (MAX_FRAME_LEN, PROTOCOL_VERSION, Connection, ConnectionClosed, FramingError,
@@ -108,6 +109,7 @@ class Agent:
 
     def on_busy(self) -> None:
         self.q.put(("busy",))
+        give_back_connections()
 
     # ---- io thread ---------------------------------------------------------------------------
 

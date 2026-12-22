@@ -17,7 +17,7 @@ Env vieweR operates like the Environment pane of RStudio. When you work in a Pyt
 | IJulia notebooks | Julia | Automatically, after you give access one time. IJulia must be installed |
 | A session that started before Env vieweR | Python or Julia | With **Env vieweR: Attach to Session…** |
 
-The table viewer opens these types: pandas, polars and pyarrow tables, numpy arrays, and all tables that the Julia package Tables.jl can read. These include DataFrames. For a polars `LazyFrame`, it shows a preview of the first rows (refer to [Lazy queries](#lazy-queries)).
+The table viewer opens these types: pandas, polars and pyarrow tables, numpy arrays, and all tables that the Julia package Tables.jl can read. These include DataFrames. For a polars `LazyFrame` or a DuckDB relation, it shows a preview of the first rows (refer to [Lazy queries](#lazy-queries)).
 
 Env vieweR does not change your data. It does not import a library that your session did not load itself.
 
@@ -61,7 +61,7 @@ For a session that is not in the list, use **Copy attach code…**. This command
 - **Search.** Type in the search box to find a name in all sessions. Press Enter to show the session and select the variable.
 - **Expand.** You can expand lists, dicts, tuples, structs and named tuples. The pane shows 100 child items at a time. The expanded items also update after each command.
 - **Open a table.** Double-click the table, or click the table icon on its row. **Open Table…** at the top of the pane shows all tables in all sessions.
-- **Preview a lazy query.** Double-click a polars `LazyFrame`, or click the eye icon on its row. This runs the query (refer to [Lazy queries](#lazy-queries)).
+- **Preview a lazy query.** Double-click a polars `LazyFrame` or a DuckDB relation, or click the eye icon on its row. This runs the query (refer to [Lazy queries](#lazy-queries)).
 
 The pane gets variable lists only while it is visible. When the pane is hidden, your sessions do no work for it.
 
@@ -89,9 +89,9 @@ The viewer reads only the rows on the screen. Thus, a large table opens as quick
 
 ## Lazy queries
 
-A lazy object, for example a polars `LazyFrame`, is a query that did not run yet. It has no rows. The pane shows it as "not evaluated", and Env vieweR never runs it without you.
+A lazy object, for example a polars `LazyFrame` or a DuckDB relation, is a query that did not run yet. It has no rows. The pane shows it as "not evaluated", and Env vieweR never runs it without you.
 
-**Preview.** Double-click a `LazyFrame`, or click the eye icon on its row. Env vieweR runs the query for its first 1,000 rows and shows them in a tab.
+**Preview.** Double-click a polars `LazyFrame` or a DuckDB relation, or click the eye icon on its row. Env vieweR runs the query for its first 1,000 rows and shows them in a tab.
 
 - The tab has the word **(preview)** in its title and a colored banner above the table: "Only showing a preview of this lazy object (first 1,000 rows)."
 - Sort, filter and search use only the rows of the preview. For example, the largest value in a preview is not always the largest value of the query.
@@ -101,7 +101,8 @@ A lazy object, for example a polars `LazyFrame`, is a query that did not run yet
 **See all rows.** The viewer does not show the full result of a lazy query. Collect the query into a variable, then open that variable:
 
 ```python
-df = lf.collect()
+df = lf.collect()   # polars
+df = rel.df()       # DuckDB: a pandas table. rel.pl() gives a polars table
 ```
 
 **The size of the full result.** The banner also shows approximately how much memory the full result uses when you collect it, and how many rows it has:
@@ -113,13 +114,22 @@ df = lf.collect()
 | "Estimated size when collected: unknown" | The query has a step that needs all its input, for example a sort, a join, a group-by or a Python function. Click **Run query to estimate** to run the query. **This does about the same work as `collect()`**: it can take as long and use a lot of memory. Env vieweR counts the rows and does not keep them |
 
 - The size uses the same measure as the **Size** column and as `df.estimated_size()` of polars. For columns of numbers, dates, text and lists of numbers, it was within 1% in our tests. For other nested columns, it uses the average of the preview, thus it can be less accurate.
+- For DuckDB, the size is that of a polars table with the same rows. A pandas table can use more memory.
 - polars does not include all the memory of text in this measure. It keeps up to 16 bytes more for each text value. A query can also need more memory while it runs than its result uses.
 
 **What a preview can cost.** Some queries must read all their input before they can give the first row, for example a sort or a group-by. For these queries, a preview can take as long as `collect()`, and can use as much memory while it runs. If the query needs more memory than the computer has, polars can stop your session, as `collect()` can. Python functions in the query also run.
 
-**Stop a preview.** Close the tab. Env vieweR then discards the result, but polars can continue to run the query until its end.
+**Stop a preview.** Close the tab. A DuckDB query then stops. For polars, Env vieweR discards the result, but polars can continue to run the query until its end.
 
-Env vieweR does not show previews of other lazy objects: DuckDB relations, Dask, Spark and Ibis objects, generators, iterators, and Julia iterators.
+**DuckDB relations.** Previews need DuckDB 2. A preview uses the connection of the relation, and your session has priority on this connection:
+
+- If you run code during a preview or a count, Env vieweR stops its query. The preview starts again when your code is complete. In a basic Python REPL (Python 3.12 or older), and if the query calls a Python function, DuckDB can refuse your command with `ResourceInUseException`. Run the command again.
+- If the connection has an unfinished result (for example after `fetchone()`) or an open transaction, there is no preview, because a preview could change them. The tab tells you the reason.
+- If the relation can read an Arrow stream (for example a `RecordBatchReader`), there is no preview, because DuckDB can read a stream only one time.
+- The relations of DuckDB 1 have no preview, and the tab tells you this. In DuckDB 1, a second query silently cuts an unfinished result on the same connection.
+- A grouped relation (`rel.group_by(...)`) has no rows. Call `agg()` on it, and open the result.
+
+Env vieweR does not show previews of other lazy objects: Dask, Spark and Ibis objects, generators, iterators, and Julia iterators.
 
 ## Memory
 
@@ -152,7 +162,7 @@ A change to `envViewer.memoryReserveMB` or `envViewer.slowOperationSeconds` appl
 - **Columns of Python objects** (pandas `object` strings): Env vieweR converts these columns the first time that you sort them. On large tables, this takes some seconds.
 - **Julia:** The pane does not show variables in modules other than `Main`. The Pkg prompt does not tell Env vieweR when a command starts or stops.
 - The table viewer does not open arrays with three or more dimensions.
-- **Lazy queries:** Only polars `LazyFrame` objects have a preview, and the viewer shows at most their first 1,000 rows.
+- **Lazy queries:** Only polars `LazyFrame` objects and DuckDB 2 relations have a preview, and the viewer shows at most their first 1,000 rows.
 
 ## Troubleshooting
 

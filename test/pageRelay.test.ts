@@ -435,12 +435,12 @@ describe('previews of lazy queries', () => {
     r.send({ kind: 'ready' });
     await until(() => sizes(r).at(-1)?.state === 'done', 5000, 'size');
     const init = r.find('init')!;
-    assert.deepEqual([init.nrows, init.preview], [1000, { complete: false }]);
+    assert.deepEqual([init.nrows, init.preview], [1000, { complete: false, collect_call: 'collect()' }]);
     assert.ok(r.out.findIndex((m) => m.kind === 'init') < r.out.findIndex((m) => m.kind === 'previewSize'));
     assert.deepEqual(sizes(r).at(-1), { state: 'done', nrows: 12_004_701, bytes: 12_004_701 * 64 });
     r.out.length = 0;
     r.send({ kind: 'ready' }, EPOCH + 1);
-    assert.deepEqual([r.find('init')?.preview, sizes(r).map((s) => s.state)], [{ complete: false }, ['done']]);
+    assert.deepEqual([r.find('init')?.preview, sizes(r).map((s) => s.state)], [{ complete: false, collect_call: 'collect()' }, ['done']]);
     r.relay.dispose();
   });
 

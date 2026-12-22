@@ -116,8 +116,8 @@ def register(adapter: Adapter) -> None:
 def _load_builtin() -> None:
     global _loaded
     _loaded = True
-    from . import numpy_, pandas_, polars_, pyarrow_
-    for mod in (numpy_, pandas_, polars_, pyarrow_):
+    from . import numpy_, pandas_, polars_, pyarrow_, rows_
+    for mod in (numpy_, pandas_, polars_, pyarrow_, rows_):
         for a in mod.ADAPTERS:
             for n in a.names:
                 _by_name.setdefault(n, a)

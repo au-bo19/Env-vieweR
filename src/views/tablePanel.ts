@@ -12,7 +12,7 @@ import type { Logger } from '../log.ts';
 import type { Session, SessionRegistry } from '../sessions/registry.ts';
 import { Emitter } from '../util/emitter.ts';
 import type { FromWebview, GridAction, GridSnapshot, ToWebview } from '../../webview/shared/messages.ts';
-import { PREVIEW_RUNNING, PREVIEW_TITLE } from '../../webview/shared/previewText.ts';
+import { PREVIEW_RUNNING, previewTitle } from '../../webview/shared/previewText.ts';
 import { PageRelay, type Outgoing } from './pageRelay.ts';
 
 export class TablePanel {
@@ -151,7 +151,7 @@ function html(webview: vscode.Webview, media: vscode.Uri, title: string, preview
 </head>
 <body>
 <div id="root">${preview ? `
-  <div id="preview" role="note" title="${esc(PREVIEW_TITLE)}"><span id="pv-text">${esc(PREVIEW_RUNNING)}</span><span id="pv-size" role="status"></span><button id="pv-button"></button><span id="pv-note"></span></div>` : ''}
+  <div id="preview" role="note" title="${esc(previewTitle())}"><span id="pv-text">${esc(PREVIEW_RUNNING)}</span><span id="pv-size" role="status"></span><button id="pv-button"></button><span id="pv-note"></span></div>` : ''}
   <div id="toolbar" role="toolbar" aria-label="Table tools">
     <button id="tb-filter" class="tb-btn" title="Show the filter row (Ctrl+Shift+F)" aria-pressed="false">Filter</button>
     <span class="tb-search"><input id="search" type="text" placeholder="Search" aria-label="Search all columns" title="Search all columns (Ctrl+F)" spellcheck="false" autocomplete="off"><button id="search-case" class="tb-btn" title="Match case" aria-pressed="false">Aa</button></span>

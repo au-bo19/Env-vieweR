@@ -1,8 +1,8 @@
 // Creates the scratch venvs for the tests of the Python adapters (.venvs/, git-ignored), with uv.
 // Usage: node scripts/py-venvs.mjs [name ...]   (default: all)
-//   py310-old   Python 3.10, pandas 2.x, polars 1.x, numpy 1.26, pyarrow
-//   py314-new   Python 3.14, pandas 3.x, polars 2.x, numpy 2.x, pyarrow
-//   py314-nopa  Python 3.14, pandas 3.x, polars 2.x, numpy 2.x, no pyarrow (python string storage)
+//   py310-old   Python 3.10, pandas 2.x, polars 1.x, numpy 1.26, pyarrow, DuckDB 1.x
+//   py314-new   Python 3.14, pandas 3.x, polars 2.x, numpy 2.x, pyarrow, DuckDB 2.x
+//   py314-nopa  Python 3.14, pandas 3.x, polars 2.x, numpy 2.x, DuckDB 2.x, no pyarrow (python string storage)
 //   py314-kernel  Python 3.14 with ipykernel and jupyter_client (kernel tests), pandas, polars
 //   py39-kernel   Python 3.9 with ipykernel 6 and jupyter_client (kernel tests), pandas
 import { spawnSync } from 'node:child_process';
@@ -12,9 +12,9 @@ import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const VENVS = {
-  'py310-old': { python: '3.10', packages: ['pandas>=2.2,<3', 'polars>=1.20,<2', 'numpy>=1.26,<2', 'pyarrow>=17'] },
-  'py314-new': { python: '3.14', packages: ['pandas>=3', 'polars>=2', 'numpy>=2', 'pyarrow'] },
-  'py314-nopa': { python: '3.14', packages: ['pandas>=3', 'polars>=2', 'numpy>=2'] },
+  'py310-old': { python: '3.10', packages: ['pandas>=2.2,<3', 'polars>=1.20,<2', 'numpy>=1.26,<2', 'pyarrow>=17', 'duckdb>=1.1,<2'] },
+  'py314-new': { python: '3.14', packages: ['pandas>=3', 'polars>=2', 'numpy>=2', 'pyarrow', 'duckdb>=2'] },
+  'py314-nopa': { python: '3.14', packages: ['pandas>=3', 'polars>=2', 'numpy>=2', 'duckdb>=2'] },
   // Jupyter kernels. Only these venvs contain ipykernel and jupyter_client. The tests start the kernels with
   // `python -m ipykernel_launcher -f <file>`, thus no kernelspec is installed.
   'py314-kernel': { python: '3.14', packages: ['ipykernel', 'jupyter_client', 'pandas>=3', 'polars>=2', 'numpy>=2', 'pyarrow'] },

@@ -5,7 +5,7 @@
  */
 import { REAPPLY_REQ, type FromWebview, type StaleReason, type ToWebview } from '../shared/messages.ts';
 import { runBench } from './bench.ts';
-import { COUNT_TITLE, PREVIEW_FAILED, previewSizeText, previewText } from '../shared/previewText.ts';
+import { countTitle, PREVIEW_FAILED, previewSizeText, previewText, previewTitle } from '../shared/previewText.ts';
 import { FilterBar } from './filters.ts';
 import { Grid, type SavedState } from './grid.ts';
 import { Rpc } from './rpc.ts';
@@ -89,9 +89,10 @@ rpc.onProgress = (req, done, total, phase) => {
 const banner = document.getElementById('preview');
 const pvButton = $<HTMLButtonElement>('pv-button');
 let counting = false;
+let collectCall: string | undefined;
 if (banner) {
   grid.setPreview();
-  pvButton.title = COUNT_TITLE;
+  pvButton.title = countTitle();
   pvButton.addEventListener('click', () => rpc.send({ kind: counting ? 'stopCount' : 'countRows' }));
 }
 let filterBar: FilterBar | null = null;
@@ -108,7 +109,12 @@ window.addEventListener('message', (ev: MessageEvent<ToWebview>) => {
   switch (m.kind) {
     case 'init':
       grid.init(m);
-      if (banner && m.preview) $('pv-text').textContent = previewText(m.nrows, m.preview.complete);
+      if (banner && m.preview) {
+        collectCall = m.preview.collect_call;
+        banner.title = previewTitle(collectCall);
+        pvButton.title = countTitle(collectCall);
+        $('pv-text').textContent = previewText(m.nrows, m.preview.complete);
+      }
       if (!filterBar && grid.initialized) {
         filterBar = new FilterBar({
           filterBtn: $<HTMLButtonElement>('tb-filter'),
@@ -131,7 +137,7 @@ window.addEventListener('message', (ev: MessageEvent<ToWebview>) => {
       break;
     case 'previewSize':
       if (banner) {
-        const t = previewSizeText(m.size);
+        const t = previewSizeText(m.size, collectCall);
         counting = m.size.state === 'running';
         $('pv-size').textContent = t.text;
         $('pv-size').classList.toggle('error', !!t.error);

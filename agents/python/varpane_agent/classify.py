@@ -40,6 +40,7 @@ _NAMED_BASES: Dict[str, str] = {
 LAZY_NAMES = {
     "polars.lazyframe.frame.LazyFrame", "polars.LazyFrame",
     "duckdb.DuckDBPyRelation", "duckdb.duckdb.DuckDBPyRelation", "_duckdb.DuckDBPyRelation",
+    "duckdb._relation.DuckDBPyRelation", "duckdb._relation.GroupedRelation",  # DuckDB 2
     "dask.dataframe.core.DataFrame", "dask.dataframe.core.Series", "dask.array.core.Array",
     "dask.delayed.Delayed", "dask_expr._collection.FrameBase", "dask.dataframe.dask_expr._collection.FrameBase",
     "pyspark.sql.dataframe.DataFrame", "pyspark.sql.classic.dataframe.DataFrame",

@@ -6,6 +6,11 @@
 
 - **Previews of polars `LazyFrame` objects.** Double-click a `LazyFrame` in the Variables pane, or click its eye icon, to run the query for its first 1,000 rows. A colored banner shows that the rows are only a preview. To see all rows, collect the query into a variable and open that variable.
 - The preview tells how many rows the full result has, and approximately how much memory it uses when you collect it. If only the full query can tell this, a button counts the rows.
+- **Previews of DuckDB relations** (`duckdb.sql(...)`), with DuckDB 2. If you run a command during a preview, Env vieweR stops its query first, so that your command gets the connection. DuckDB 1 relations have no preview, because a preview there can cut an unfinished result of your session. If you open one, the tab tells you this.
+
+### Corrected
+
+- The pane showed DuckDB 2 relations as `<DuckDBPyRelation>`. Now it shows them as "not evaluated".
 
 ## 0.1.2 (preview), 2026-12-22
 

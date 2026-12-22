@@ -42,7 +42,7 @@ STALE_TEXT = {"removed": "The variable was removed.", "replaced": "The table was
 
 class View:
     __slots__ = ("id", "path", "derived", "ref", "source", "fp", "stale", "notified", "checked_gen",
-                 "lock", "last_version", "state", "job", "conf", "profiles", "converted", "origin", "complete", "estimate")
+                 "lock", "last_version", "state", "job", "conf", "profiles", "converted", "origin", "provider", "complete", "estimate")
 
     def __init__(self, vid: str, path: list, obj: Any, source: Any, derived: bool) -> None:
         self.id = vid
@@ -73,9 +73,10 @@ class View:
         self.stale: Optional[str] = None      # "removed" | "replaced" | "shape_changed" while requests fail
         self.notified: Optional[str] = None   # the last reason sent in view_stale
         self.checked_gen = -1
-        # Only for a preview of a lazy query: the lazy object (a weak reference), whether the preview has all rows
-        # of the query, and the running size estimate (engine/lazy.py). `ref` then gives the small collected table.
+        # Only for a preview of a lazy query: the lazy object (a weak reference), its provider (engine/lazy.py), whether
+        # the preview has all rows of the query, and the running size estimate. `ref` then gives the small table.
         self.origin: Optional[Callable[[], Any]] = None
+        self.provider: Any = None
         self.complete = False
         self.estimate: Any = None
 
@@ -115,16 +116,17 @@ class Views:
     def open(self, path: list, obj: Any, adapter: Any, derived: bool) -> Dict[str, Any]:
         return self._result(self._add(path, obj, adapter, derived))
 
-    def open_preview(self, path: list, lazy: Any, df: Any) -> Dict[str, Any]:
-        """A view of the first rows of a lazy query. Only the view holds the collected table `df`."""
-        v = self._add(path, df, type_info(type(df)).adapter, False)
-        v.ref = lambda: df
+    def open_preview(self, path: list, lazy: Any, table: Any, provider: Any) -> Dict[str, Any]:
+        """A view of the first rows of a lazy query. Only the view holds the small table."""
+        v = self._add(path, table, type_info(type(table)).adapter, False)
+        v.ref = lambda: table
+        v.provider = provider
         try:
             v.origin = weakref.ref(lazy)
         except TypeError:
             v.origin = lambda: lazy
         v.complete = v.source.nrows < config.PREVIEW_ROWS
-        return {**self._result(v), "preview": {"complete": v.complete}}
+        return {**self._result(v), "preview": {"complete": v.complete, "collect_call": provider.collect_call()}}
 
     def _add(self, path: list, obj: Any, adapter: Any, derived: bool) -> View:
         source = adapter.open(obj)

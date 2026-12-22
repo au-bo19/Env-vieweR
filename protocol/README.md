@@ -79,7 +79,7 @@ Other rules:
 
 A lazy object is a query that did not run yet. The variable list marks it with `previewable: true` when the agent can show its first rows.
 
-- **`open_view {path, preview: true}`** runs the query and opens a view of its first rows. The request is a job: it sends `progress` with the phase `"query"`, and `cancel` ends it. The result has `preview: {complete}`. `complete: true` means that the view has all rows of the query. Without `preview`, `open_view` on a lazy object fails with `UNSUPPORTED`.
+- **`open_view {path, preview: true}`** runs the query and opens a view of its first rows. The request is a job: it sends `progress` with the phase `"query"`, and `cancel` ends it. The result has `preview: {complete, collect_call?}`. `complete: true` means that the view has all rows of the query. `collect_call` is the method that gives the user all rows, for example `"collect()"`. It is only a text for the user. Without `preview`, `open_view` on a lazy object fails with `UNSUPPORTED`.
 - **`estimate_collect {view_id, full?}`** gives the number of rows and the size that the full result would have. Without `full`, the agent does only quick work, and it never runs a costly query. With `full: true`, it runs the full query, and sends `progress` with the phase `"count"`, the rows until now as `done`, and a `total` of 0.
 - **The client sends `preview` and `full` only when the user asks for them.**
 - **`QUERY_FAILED`**: the query of the user failed. The message is one sentence with the reason.

@@ -288,7 +288,7 @@ function handle(id: number, method: Method, p: Record<string, unknown>): Answer 
         });
         const columns = columnInfos(table);
         const result = { view_id: vid, view_version: 1, nrows: table.nrows, ncols: columns.length, columns };
-        return { result: lazy ? { ...result, preview: { complete: lazy.rows < PREVIEW_ROWS } } : result };
+        return { result: lazy ? { ...result, preview: { complete: lazy.rows < PREVIEW_ROWS, collect_call: 'collect()' } } : result };
       };
       if (p.preview) {
         const q = n.lazy;
