@@ -137,6 +137,7 @@ window.addEventListener('message', (ev: MessageEvent<ToWebview>) => {
               filterBar?.setForTest(a.col, f);
               break;
             }
+            case 'filterEnter': filterBar?.enterForTest(a.col); break;
             case 'copy': grid.copyRangeForTest(a.r0, a.c0, a.r1, a.c1); break;
             case 'popover': void grid.openFullText(a.r, a.c); break;
             case 'closePopover': grid.closePopover(); break;

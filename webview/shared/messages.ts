@@ -164,6 +164,8 @@ export type GridAction =
     /** For the soak test: the checked values of a levels widget, the missing-values menu, or clear the widget of the column. */
     values?: (string | number | boolean | null)[]; missing?: 'hide' | 'only'; clear?: boolean;
   }
+  /** Enter in the first box of the filter widget of the column (the filter row must be open). */
+  | { kind: 'filterEnter'; col: number }
   | { kind: 'toggleFilters' }
   | { kind: 'cancelJob' }
   | { kind: 'confirm' }

@@ -37,6 +37,7 @@ from varpane_agent import _quiet_warnings, config  # noqa: E402
 from varpane_agent.agent import Agent  # noqa: E402
 from varpane_agent.deferred import DEFERRED, ReqCtx  # noqa: E402
 from varpane_agent.engine import cost, jobs, viewjobs  # noqa: E402
+from varpane_agent.errors import ProtoError  # noqa: E402
 from varpane_agent.service import Service  # noqa: E402
 
 if HAS["numpy"]:
@@ -333,7 +334,7 @@ class Faults(unittest.TestCase):
         vid = self.open("a")
         v = self.service.views.views[vid]
         job = viewjobs.ViewJob("sort", lambda: False, lambda *a: None)  # a sort that shows its first 10 rows
-        job.first, job.first_version = np.arange(10), 2
+        job.first, job.first_version, job.first_visible = np.arange(10), 2, self.N
         v.job = job
         real = self.service.views.get_page
         entered, gate = threading.Event(), threading.Event()
@@ -471,17 +472,20 @@ class Gated:
         self.begin, self.rest, self.first, self.replied = (threading.Event() for _ in range(4))
         if begin_open:
             self.begin.set()
-        self.result = self.error = None
+        self.result = self.error = self.visible = None
+        self.replies = 0
         service.busy_check = lambda: not self.begin.wait(30)
         service.ctx = ReqCtx(1, self._reply, self._progress)
         assert service.handle(method, params) is DEFERRED
 
     def _reply(self, result=None, error=None, parts=None):
         self.result, self.error = result, error
+        self.replies += 1
         self.replied.set()
 
     def _progress(self, done, total, phase):
         if phase == "first_screen":
+            self.visible = total
             self.first.set()
             self.rest.wait(30)
 
@@ -639,6 +643,96 @@ class ReplacedJobs(unittest.TestCase):
         self.finish(b, order[self.a[order] <= 0.5][:5].tolist())
         self.assertGreater(b.result["view_version"], a.result["view_version"])
         self.assertEqual(b.result["nrows_visible"], a.result["nrows_visible"])
+
+    def filtered(self):
+        """A filter, and then a command that changes the array in place. Returns (the old rows, the new rows)."""
+        f = self.start("set_filter", begin_open=True, filters=[{"col": 0, "op": "range", "max": 0.3}])
+        self.wait(f.replied)
+        self.versions.append(f.result["view_version"])
+        old = np.flatnonzero(self.a <= 0.3)
+        self.change()
+        new = np.flatnonzero(self.a <= 0.3)
+        self.assertNotEqual(len(old), len(new))
+        return old, new
+
+    def change(self):
+        self.a[:] = 1 - self.a ** 2
+        self.service.generation += 1
+
+    def test_the_first_screen_has_the_count_of_the_filter_that_ran_again(self):
+        for end in ("commit", "cancel"):
+            with self.subTest(end):
+                self.setUp()
+                old, new = self.filtered()
+                gen = self.view.state.mask_gen
+                b = self.sort(True, begin_open=True)
+                self.wait(b.first)
+                rows = new[np.argsort(-self.a[new])][:5].tolist()
+                h, got = self.page()
+                self.assertEqual((h["nrows_visible"], got, b.visible), (len(new), rows, len(new)))
+                if end == "commit":
+                    self.finish(b, rows)
+                    self.assertEqual(b.result["nrows_visible"], len(new))
+                    continue
+                self.view.job.cancel()
+                self.end(b)
+                h, got = self.page()
+                self.assertEqual((h["nrows_visible"], got), (len(old), old[:5].tolist()))
+                self.assertEqual(self.view.state.mask_gen, gen, "the next sort runs the filter again")
+
+    def commits_first(self):
+        """Filter A commits after the sort reads the state of the view and before the sort is the job of the
+        view. A command then changes the values that made its mask."""
+        a = self.start("set_filter", filters=[{"col": 0, "op": "range", "max": 0.3}])
+        self.service.generation += 1
+        real = viewjobs.begin_job
+
+        def begin_job(*args):
+            viewjobs.begin_job = real
+            a.open()
+            self.wait(a.replied)
+            self.a[:] = 1 - self.a ** 2
+            return real(*args)
+
+        viewjobs.begin_job = begin_job
+        self.addCleanup(setattr, viewjobs, "begin_job", real)
+        return a
+
+    def test_an_old_filter_that_commits_while_a_sort_starts_runs_again(self):
+        for keys in ([{"col": 0, "desc": True, "nulls_last": True}], []):
+            with self.subTest(keys=keys):
+                self.setUp()
+                a = self.commits_first()
+                b = self.start("set_sort", keys=keys)
+                self.assertIsNone(a.error)
+                self.versions.append(a.result["view_version"])
+                new = np.flatnonzero(self.a <= 0.3)
+                self.finish(b, (new[np.argsort(-self.a[new])] if keys else new)[:5].tolist())
+                self.assertEqual(b.result["nrows_visible"], len(new))
+
+    def test_an_error_after_the_sort_is_the_job_gives_one_reply(self):
+        for keys in ([{"col": 0, "desc": True, "nulls_last": True}], []):
+            for error, code in ((ProtoError("UNSUPPORTED", "x"), "UNSUPPORTED"), (MemoryError(), "TOO_LARGE")):
+                with self.subTest(keys=keys, code=code):
+                    self.setUp()
+                    a = self.commits_first()
+                    real = viewjobs.engine_columns
+
+                    def engine_columns(*args, error=error, a=a, real=real):
+                        if a.replied.is_set():
+                            raise error
+                        return real(*args)
+
+                    viewjobs.engine_columns = engine_columns
+                    try:
+                        b = self.start("set_sort", begin_open=True, keys=keys)
+                    finally:
+                        viewjobs.engine_columns = real
+                    self.wait(b.replied)
+                    self.assertEqual((b.error and b.error.code, b.replies), (code, 1))
+                    self.assertIsNone(self.view.job)
+                    self.assertEqual(self.service.inflight, {})
+                    self.assertEqual(self.view.state.version, a.result["view_version"])
 
 
 class CancelOrders(unittest.TestCase):

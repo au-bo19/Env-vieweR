@@ -113,7 +113,7 @@ A change to `envViewer.memoryReserveMB` or `envViewer.slowOperationSeconds` appl
 
 - **Local sessions only.** Env vieweR does not support remote Jupyter servers. Remote-SSH, WSL and Dev Containers are not tested. They are designed to work, because the extension runs on the same machine as your sessions.
 - **Tested on Windows 11 only,** with Python 3.9 to 3.14 and Julia 1.10 and 1.13. Linux and macOS are not tested.
-- **Changes in place** (`df.iloc[0, 1] = 5`) do not show in an open table until you open the table again. A new value that you assign to the name shows.
+- **Changes in place** (`df.iloc[0, 1] = 5`) do not show immediately in an open table, and the tab does not tell you about them. The next sort uses the current data, and applies an active filter again if you ran code after the filter. A new filter also uses the current data, but keeps the order of the last sort. To apply the same filter again, press **Enter** in its box or in the search box. If you change single cells of a pandas `object` string column (`df.loc[0, "s"] = "x"`), a sort or filter can still use the old text: open the table again. A new value that you assign to the name shows.
 - **Columns of Python objects** (pandas `object` strings): Env vieweR converts these columns the first time that you sort them. On large tables, this takes some seconds.
 - **Julia:** The pane does not show variables in modules other than `Main`. The Pkg prompt does not tell Env vieweR when a command starts or stops.
 - The table viewer does not open arrays with three or more dimensions.

@@ -37,6 +37,7 @@ mutable struct Job
     # (View.vlock guards the first screen, and also plock guards the requests)
     first::Union{Nothing,Vector{Int32}}
     first_version::Int
+    first_nvisible::Int             # the number of visible rows of the new order (the filter can run again)
     waiting::Vector{Any}            # (ctx, answer::Function)
 end
 
@@ -46,7 +47,7 @@ const COOP_SLICE_S = 0.02
 
 Job(kind::Symbol; busy=() -> false, send_progress=nothing, coop::Bool=job_threads_free() == 0) =
     Job(kind, Threads.Atomic{Bool}(false), "Cancelled.", busy, send_progress, (0, 0, ""), ReentrantLock(), time(), time(), 0.0,
-        time(), coop, Threads.Atomic{Bool}(false), Any[], nothing, 0, Any[])
+        time(), coop, Threads.Atomic{Bool}(false), Any[], nothing, 0, 0, Any[])
 
 """
 The task of a job runs on the thread of the REPL. This is possible only when that thread is in the :default

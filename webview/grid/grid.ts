@@ -244,7 +244,11 @@ export class Grid {
         this.sortScrollTop(true);
         this.dropTiles();
       },
-      onRevert: () => this.dropTiles(),
+      onRevert: () => {
+        // The first screen of a sort can change the row count. With 0 rows, no page would bring the old count back.
+        this.setRows(this.ctl!.nrowsVisible);
+        this.dropTiles();
+      },
       onChange: () => {
         this.updateStatus();
         this.updateSizeText();
@@ -669,6 +673,8 @@ export class Grid {
       this.dropTiles();
       if (m.header.nrows_visible !== this.nrows) this.setRows(m.header.nrows_visible);
       if (m.header.row_start >= this.nrows) return;
+      // The view has more rows than at the request, and the page ends too early: get it again.
+      if (m.header.row_count < tileSpan(this.grid, key).rowCount) return;
     }
     let tile: TileData;
     try {

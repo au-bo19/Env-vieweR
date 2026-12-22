@@ -237,8 +237,8 @@ class Views:
             st = v.state
             if job is not None and job.first is not None:
                 first = job.first
-                if need(first) or len(first) >= st.nvisible:
-                    return first, job.first_version, st.nvisible
+                if need(first) or len(first) >= job.first_visible:  # not st: the sort can run the filter again
+                    return first, job.first_version, job.first_visible
                 if ctx is not None:
                     job.waiting.append((ctx, answer))
                     return DEFERRED

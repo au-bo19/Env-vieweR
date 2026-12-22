@@ -252,6 +252,7 @@ export async function runPythonChecks(api: VarPaneApi, res: Record<string, unkno
       reapply: {
         build: 'vp_r = light_pandas(1_000_000)',
         rebind: 'vp_keep = vp_r; vp_r = light_pandas(1_000_000)',
+        inPlace: (add) => `vp_r["value"] = vp_r["id"] + ${add}.0`,
         open: async () => {
           if (!(await waitForVars(api, s, ['vp_r'], 60000))) throw new Error('vp_r was not listed');
           return openTable(deps(api), s, s.vars.get('vp_r')!, control, () => {});

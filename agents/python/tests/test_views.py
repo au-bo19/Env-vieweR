@@ -7,6 +7,7 @@ import importlib.util
 import os
 import sys
 import threading
+import time
 import unittest
 import weakref
 
@@ -251,7 +252,7 @@ class ChangesInPlace(Base):
                     self.assertEqual(self.visible(at_least(5)), 1)
                     self.df["n"] = [7.0, 8.0, 9.0]
                     self.assertEqual(self.idle(), [])
-                    if sort:  # it keeps the old mask, which is not from this generation
+                    if sort:  # it runs the old filter again, and the new filter can use that mask
                         self.call("set_sort", view_id=self.vid, keys=[{"col": self.col("n"), "desc": True, "nulls_last": True}])
                     self.assertEqual(self.visible(at_least(second)), 3)
 
@@ -279,6 +280,141 @@ class ChangesInPlace(Base):
             viewjobs.evaluate = real
         self.assertEqual(seen, [None, 2, None])
 
+    def sort(self, *keys):
+        """(nrows_visible, the visible rows) after set_sort."""
+        r = self.call("set_sort", view_id=self.vid, keys=[{"col": self.col(name), "desc": desc, "nulls_last": True} for name, desc in keys])
+        rows = self.service.views.views[self.vid].state.rows
+        return r["nrows_visible"], None if rows is None else [int(x) for x in rows]
+
+    def object_strings(self):
+        """The table of setUp, with an object column also in pandas 3."""
+        import pandas as pd
+        self.call("close_view", view_id=self.vid)
+        self.df = self.ns["df"] = pd.DataFrame({"n": [1.0, 2.0, 9.0], "s": pd.Series(["a", "b", "abc"], dtype=object)})
+        self.vid = self.open("df")
+
+    def change(self, **columns):
+        for name, values in columns.items():
+            self.df[name] = values
+        self.assertEqual(self.idle(), [])
+
+    def at_least(self, x):
+        return [{"col": self.col("n"), "op": "range", "min": x}]
+
+    def test_a_sort_runs_the_filter_again(self):
+        cases = (("filter", lambda: self.visible(self.at_least(5))), ("search", lambda: self.visible([], {"text": "ab"})),
+                 ("both", lambda: self.visible(self.at_least(5), {"text": "ab"})))
+        for name, start in cases:
+            for keys, rows in (([("n", True)], [1, 0]), ([("s", False)], [0, 1]), ([("s", True), ("n", True)], [1, 0]), ([], [0, 1])):
+                for sorted_before in (False, True):
+                    with self.subTest(name, keys=keys, sorted_before=sorted_before):
+                        self.change(n=[1.0, 2.0, 9.0], s=["a", "b", "abc"])
+                        self.sort(*([("n", True)] if sorted_before else []))
+                        self.assertEqual(start(), 1)
+                        self.change(n=[7.0, 8.0, 3.0], s=["ab", "abc", "c"])
+                        self.assertEqual(self.sort(*keys), (2, rows))
+
+    def test_a_sort_reads_strings_that_changed_in_the_same_array(self):
+        for keys, rows in (([("s", True)], [1, 0]), ([("n", False)], [0, 1]), ([], [0, 1])):
+            with self.subTest(keys=keys):
+                self.object_strings()
+                self.assertEqual(self.visible([{"col": self.col("s"), "op": "contains", "text": "ab"}]), 1)
+                for i, x in enumerate(["ab", "abc", "c"]):
+                    self.df.loc[i, "s"] = x
+                self.assertEqual(self.idle(), [])
+                self.assertEqual(self.sort(*keys), (2, rows))
+
+    def evaluated(self):
+        """The number of rows for each run of a filter from now on (None: all rows)."""
+        seen = []
+        real = viewjobs.evaluate
+
+        def evaluate(job, plan, n, rows, phase):
+            seen.append(None if rows is None else len(rows))
+            return real(job, plan, n, rows, phase)
+
+        viewjobs.evaluate = evaluate
+        self.addCleanup(setattr, viewjobs, "evaluate", real)
+        return seen
+
+    def test_a_sort_runs_the_filter_only_after_a_command(self):
+        self.assertEqual(self.visible(self.at_least(5)), 1)
+        seen = self.evaluated()
+        self.assertEqual(self.sort(("n", True)), (1, [2]))
+        self.assertEqual(self.sort(), (1, [2]))
+        self.assertEqual(seen, [], "no command")
+        self.change(n=[7.0, 8.0, 9.0])
+        self.assertEqual(self.sort(("n", True)), (3, [2, 1, 0]))
+        self.assertEqual(seen, [None], "all rows, not only the old ones")
+        self.assertEqual(self.sort(("n", False)), (3, [0, 1, 2]))
+        self.assertEqual(self.sort(), (3, [0, 1, 2]))
+        self.assertEqual(seen, [None])
+        self.assertEqual(self.visible(self.at_least(8)), 2)
+        self.assertEqual(seen, [None, 3], "a narrower filter uses the new mask")
+        self.change(n=[7.0, 8.0, 9.0])
+        self.assertEqual(self.sort(), (2, [1, 2]))
+        self.assertEqual(seen, [None, 3, None])
+
+    def test_a_filter_that_fails_fails_the_sort(self):
+        import pandas as pd
+        self.object_strings()
+        self.assertEqual(self.visible([{"col": self.col("s"), "op": "contains", "text": "ab"}]), 1)
+        view = self.service.views.views[self.vid]
+        state = view.state
+        self.change(s=pd.Series(["a", 5, "abc"], dtype=object))
+        for keys in ([("n", True)], []):
+            with self.subTest(keys=keys):
+                with self.assertRaises(ProtoError) as e:
+                    self.sort(*keys)
+                self.assertEqual(e.exception.code, "UNSUPPORTED")
+                self.assertIs(view.state, state)
+                self.assertIsNone(view.job)
+
+    def test_the_memory_check_includes_the_filter(self):
+        needed = []
+        real = viewjobs.cost.check_memory
+        self.addCleanup(setattr, viewjobs.cost, "check_memory", real)
+        self.visible(self.at_least(5))
+        viewjobs.cost.check_memory = lambda n, verb="This": needed.append(n)
+        self.sort(("n", True))
+        self.sort()
+        self.assertEqual(len(needed), 1, "a clear needs no check")
+        self.idle()
+        self.sort(("n", True))
+        self.assertGreater(needed[1], needed[0])
+
+        def refuse(needed, verb="This"):
+            raise ProtoError("TOO_LARGE", verb)
+
+        viewjobs.cost.check_memory = refuse
+        self.assertEqual(self.sort(), (1, [2]))
+        self.idle()
+        with self.assertRaises(ProtoError) as e:
+            self.sort()
+        self.assertEqual(e.exception.code, "TOO_LARGE")
+        self.assertEqual(self.visible([]), 3, "the user can always clear the filter")
+        self.assertEqual(self.call("set_sort", view_id=self.vid, keys=[])["nrows_visible"], 3)
+
+    def test_the_rate_of_a_sort_does_not_include_the_filter(self):
+        self.visible(self.at_least(5))
+        self.idle()
+        real, seen = viewjobs.evaluate, {}
+        observe = viewjobs.cost.observe
+        self.addCleanup(setattr, viewjobs, "evaluate", real)
+        self.addCleanup(setattr, viewjobs.cost, "observe", observe)
+        ran = []
+
+        def evaluate(*args):
+            ran.append(1)
+            time.sleep(0.5)
+            return real(*args)
+
+        viewjobs.evaluate = evaluate
+        viewjobs.cost.observe = lambda kind, n, seconds: seen.update({kind: seconds})
+        self.sort(("n", True))
+        self.assertEqual(ran, [1])
+        self.assertLess(seen["sort_num"], 0.4)
+
     def col(self, name):
         return next(i for i, c in enumerate(self.service.views.views[self.vid].source.columns) if c["name"] == name)
 
@@ -298,6 +434,69 @@ class ChangesInPlace(Base):
                 self.assertEqual(self.visible([{"col": c, "op": op, "text": text, "case_sensitive": True}]), 1)
         self.assertEqual(self.visible([{"col": c, "op": "in", "values": ["a\ud800"]}]), 1)
         self.assertEqual(self.visible([], {"text": "a\ud800"}), 1)
+
+
+class PurePython(Base):
+    """A filter runs again at a sort, row by row in Python: strings without pyarrow, or a session without numpy.
+    A new seed changes the values of the fixture table in place."""
+    ROWS = 200
+
+    def setUp(self):
+        super().setUp()
+        for name, value in (("pa_mod", lambda: None), ("evaluate", None)):
+            self.addCleanup(setattr, viewjobs, name, getattr(viewjobs, name))
+            setattr(viewjobs, name, value)
+        self.t = self.ns["t"] = table(self.ROWS)
+        self.vid = self.open("t")
+        self.view = self.service.views.views[self.vid]
+
+    def expected(self):
+        return [r for r in range(self.ROWS) if "ka" in (fixture.cell("str_hi", r, 2 + self.t.seed) or "")]
+
+    def sort(self, *keys):
+        n = self.call("set_sort", view_id=self.vid, keys=[{"col": c, "desc": True, "nulls_last": True} for c in keys])["nrows_visible"]
+        rows = [int(r) for r in self.view.state.rows]
+        self.assertEqual(n, len(rows))
+        return rows
+
+    def filter(self, **p):
+        self.call("set_filter", view_id=self.vid, **{"filters": [], **p})
+        self.assertEqual(self.view.state.nvisible, len(self.expected()))
+
+    def change(self):
+        old = self.expected()
+        self.t.seed += 1
+        self.assertNotEqual(self.expected(), old)
+        self.assertEqual(self.idle(), [])
+
+    def test_a_sort_runs_the_filter_again(self):
+        for name, p in (("filter", {"filters": [{"col": 2, "op": "contains", "text": "ka"}]}), ("search", {"search": {"text": "ka"}})):
+            with self.subTest(name):
+                self.filter(**p)
+                self.change()
+                self.assertEqual(self.sort(0), self.expected()[::-1])
+                self.assertEqual(self.sort(), self.expected(), "the table order comes back")
+                self.sort(0)
+                self.change()
+                self.assertEqual(self.sort(), self.expected())
+                self.change()
+                self.assertEqual(sorted(self.sort(2)), self.expected())
+
+    def test_one_question_for_the_sort_and_its_filter(self):
+        self.filter(filters=[{"col": 2, "op": "contains", "text": "ka"}])
+        rates = dict(viewjobs.cost.RATE_1T)
+        self.addCleanup(viewjobs.cost.RATE_1T.update, rates)
+        viewjobs.cost.RATE_1T["filter_py"] = 1e12
+        self.assertEqual(self.sort(0), self.expected()[::-1], "the filter does not run")
+        for keys in ((0,), ()):
+            with self.subTest(keys=keys):
+                self.change()
+                state = self.view.state
+                with self.assertRaises(ProtoError) as e:
+                    self.sort(*keys)
+                self.assertEqual(e.exception.code, "TOO_SLOW")
+                self.assertIs(self.view.state, state)
+                self.assertEqual(self.sort(*keys), self.expected()[::-1] if keys else self.expected())
 
 
 class Clear(Base):

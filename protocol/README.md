@@ -71,6 +71,7 @@ Other rules:
 
 - **One job for each view.** A new `set_sort` or `set_filter` on a view cancels the running job of the view. That job replies with `CANCELLED`.
 - **Progress.** A job sends `progress {id, done, total, phase}` for its request `id`, at most every 250 ms. The phases are `"snapshot"`, `"first_screen"`, `"sort"`, `"refine"`, `"filter"` and `"search"`.
+- **A sort of a filtered view.** If a user command ran after the filter, `set_sort` first evaluates the `filters` and the `search` of the view again on the current data. Thus `nrows_visible` can change with a `set_sort`, from its first screen.
 - **A failure keeps the old state.** If a `set_sort` or `set_filter` fails or is cancelled, the view keeps its previous sort and filter.
 - **`capabilities`.** `"filter.regex"`: the agent accepts `regex` text filters, in the dialect of its engine. If the engine refuses a pattern, the agent replies with `BAD_REQUEST` and the message of the engine.
 

@@ -17,6 +17,7 @@
 # A view also has a sort and a filter. Its ViewState holds the visible rows (idx, else perm, else all rows). One
 # atomic assignment replaces it, so that a page always reads a consistent state. While a sort job shows its first
 # screen, the pages of the first rows come from it at the provisional version, and the pages after it wait for the job.
+# A command can change values in place. The filter then runs again in the next sort, not after each command.
 #
 # new_version! gives each version at the moment when the rows change, so versions never go down. A newer job
 # reverts the first screen of the job that it replaces when it starts (begin_job!). The old job can end much later,
@@ -250,7 +251,7 @@ function view_rows(v::View, within, ctx, answer)
         st = @atomic v.state
         if j !== nothing && j.first !== nothing
             first = j.first::Vector{Int32}
-            (within(first) || length(first) >= state_nvisible(st)) && return first, j.first_version, state_nvisible(st)
+            (within(first) || length(first) >= j.first_nvisible) && return first, j.first_version, j.first_nvisible
             if ctx !== nothing
                 lock(() -> push!(j.waiting, (ctx, answer)), j.plock)
                 return DEFERRED
@@ -462,10 +463,11 @@ function begin_job!(v::View, j::Job)
     end
 end
 
-function show_first!(v::View, j::Job, rows::Vector{Int32})
+function show_first!(v::View, j::Job, rows::Vector{Int32}, nvisible::Int)
     Base.@lock v.vlock begin
         j.cancelled[] && throw(Cancelled(j.reason))  # a newer job can be the job of the view now
         j.first_version = new_version!(v)
+        j.first_nvisible = nvisible
         j.first = rows
     end
     nothing
@@ -512,73 +514,18 @@ function finish_view_job!(v::View, j::Job, ctx, result, err, est::Int, verb::Str
     nothing
 end
 
-function start_sort!(v::View, @nospecialize(obj), keys::Vector{Tuple{Int,Bool,Bool}}, raw_keys, ctx, busy, register)
-    n = (@atomic v.state).nrows
-    key = request_key("sort", raw_keys)
-    confirmed = confirmed!(v, key)
-    cols = src_columns(v.source)
-    strs = any(k -> get(cols[k[1]+1], "logical_type", "") == "string", keys)
-    # The snapshots of all keys stay until the end of the job. The job itself: the permutation, the bucket IDs, the
-    # scratch memory and the visible rows (measured: 7 to 11 B/row in use, with and without ties)
-    est = isempty(keys) ? 0 : 12 * n + sum(k -> snapshot_need(v, obj, k[1]), keys)
-    isempty(keys) || check_memory(est, "Sorting")
-    kind = strs ? :sort_str : :sort_num
-    calibrate = !confirmed && !isempty(keys) && needs_calibration(kind, n)
-    if !confirmed && !isempty(keys) && !calibrate
-        ms = estimate_ms(kind, n)
-        if ms > CONFIG.too_slow_ms
-            v.refused = (key, time())
-            throw(too_slow_error(ms, "Sorting"))
-        end
-    end
-    snaps = Snap[take_snapshot(v, obj, k[1]) for k in keys]  # on the worker, while the session is idle
-    j = Job(:sort; busy, send_progress=ctx.progress)
-    st = begin_job!(v, j)
-    register(j)
-    body = j -> begin  # the version of its state is 0: finish_view_job! gives the real one
-        t0 = time()
-        if isempty(keys)
-            idx = st.mask === nothing ? nothing : visible_rows(j, st.mask, st.count, nothing)
-            return ViewState(0, n, Any[], nothing, st.filters, st.search, st.mask, st.count, idx, st.mask_gen)
-        end
-        specs = KeySpec[KeySpec(snaps[q], keys[q][2], keys[q][3]) for q in eachindex(keys)]
-        if calibrate
-            local t1 = time()
-            local pj = j.paused_s
-            order_rows(j, specs, Int32[1:CALIBRATE_ROWS;], n)
-            calibrated!(kind, CALIBRATE_ROWS, time() - t1 - (j.paused_s - pj))
-            local ms = estimate_ms(kind, n)
-            if ms > CONFIG.too_slow_ms
-                v.refused = (key, time())
-                throw(too_slow_error(ms, "Sorting"))
-            end
-            t0 = time()
-        end
-        if n > 4 * FIRST_SCREEN
-            fs = top_k(j, specs, st.mask, n)
-            if fs !== nothing
-                show_first!(v, j, fs)
-                ctx.progress(length(fs), st.mask === nothing ? n : st.count, "first_screen")
-            end
-        end
-        perm = order_rows(j, specs, nothing, n)
-        idx = st.mask === nothing ? nothing : visible_rows(j, st.mask, st.count, perm)
-        observe!(strs ? :sort_str : :sort_num, n, time() - t0 - j.paused_s)
-        ViewState(0, n, Any[Dict{String,Any}("col" => c, "desc" => d, "nulls_last" => nl) for (c, d, nl) in keys],
-            perm, st.filters, st.search, st.mask, st.count, idx, st.mask_gen)
-    end
-    run_job!(j, body, (r, e) -> finish_view_job!(v, j, ctx, r, e, est, "Sorting"))
-    nothing
-end
-
 const SEARCH_TYPES = Set(["string", "categorical", "int8", "int16", "int32", "int64", "uint8", "uint16", "uint32", "uint64",
     "float32", "float64", "date", "datetime"])
 
-function start_filter!(v::View, @nospecialize(obj), filters::Vector{Any}, search_param, ctx, busy, on_worker, register)
-    n = (@atomic v.state).nrows
-    # (a new name, never given a new value: the closure of the job captures it)
-    search = search_param === nothing || isempty(get(search_param, "text", "")) ? nothing : search_param
-    cols = src_columns(v.source)
+"""A filter set and the columns that its evaluation reads."""
+struct FilterPlan
+    filters::Vector{Any}
+    search::Any                         # Dict or nothing
+    fcols::Vector{Int}
+    scols::Vector{Int}
+end
+
+function plan_filter(cols::Vector{Any}, filters::Vector{Any}, search)
     fcols = sort!(unique(Int[f["col"] for f in filters]))
     # search columns: strings and categoricals always. Numbers and dates only for a number or a date query
     scols = Int[]
@@ -594,52 +541,163 @@ function start_filter!(v::View, @nospecialize(obj), filters::Vector{Any}, search
             push!(scols, c - 1)
         end
     end
-    # The snapshots of the filter columns stay until the end of the job, the search has one at a time
+    FilterPlan(filters, search, fcols, scols)
+end
+
+"""
+The bytes that the filter needs. The snapshots of the filter columns (without those in `have`) stay until the end
+of the job, the search has one at a time.
+"""
+function filter_need(v::View, @nospecialize(obj), plan::FilterPlan, n::Int, have=())
     need(c) = snapshot_need(v, obj, c)
+    3 * n + 4 * n + sum(need, setdiff(plan.fcols, have); init=0) + maximum(need, plan.scols; init=0)
+end
+
+filter_ms(plan::FilterPlan, n::Int) = estimate_ms(:filter, n) * max(1, length(plan.fcols) + length(plan.scols))
+
+"""Runs the filters and the search in a job, over all rows or over `rows` (a narrower filter). Returns (mask, count)."""
+function run_filter(j::Job, v::View, @nospecialize(obj), plan::FilterPlan, snaps::Dict{Int,Snap}, n::Int,
+        rows::Union{Nothing,Vector{Int32}}, on_worker)
+    search = plan.search
+    preds = RowPred[filter_pred(snaps[f["col"]], f) for f in plan.filters]
+    mask, count = evaluate(j, preds, n, rows, isempty(preds) && search !== nothing ? "search" : "filter")
+    search === nothing && return mask, count
+    # one column at a time: the worker takes its snapshot, the job uses it, and then removes it
+    cand = isempty(preds) && rows === nothing ? nothing : visible_rows(j, mask, count, nothing)
+    hit = falses(n)
+    cs = get(search, "case_sensitive", false) === true
+    for c in plan.scols
+        check(j)
+        set_progress!(j, 0, n, "snapshot")
+        snap = on_worker(() -> take_snapshot(v, obj, c))
+        sp = search_pred(Snap[snap], search["text"], cs)
+        isempty(sp.preds) && continue
+        m2, _ = evaluate(j, RowPred[sp], n, cand, "search")
+        hit .|= m2
+    end
+    mask .&= hit
+    mask, sum(mask)
+end
+
+"""
+The checks of a sort from state st, and then its snapshots into `snaps` (on the worker, while the session is
+idle). Returns (the plan of the filter when it must run again, or nothing, the bytes that the sort needs).
+`ask`: refuse a slow sort. One question is for the sort and the filter together.
+"""
+function prepare_sort!(snaps::Dict{Int,Snap}, v::View, @nospecialize(obj), kcols::Vector{Int}, st::ViewState, kind::Symbol, key::String, ask::Bool)
+    n = st.nrows
+    plan = st.mask !== nothing && st.mask_gen != v.checked_gen ? plan_filter(src_columns(v.source), st.filters, st.search) : nothing
+    # The snapshots of all keys stay until the end of the job. The job itself: the permutation, the bucket IDs, the
+    # scratch memory and the visible rows (measured: 7 to 11 B/row in use, with and without ties)
+    est = isempty(kcols) ? 0 : 12 * n + sum(c -> snapshot_need(v, obj, c), setdiff(kcols, keys(snaps)); init=0)
+    plan === nothing || (est += filter_need(v, obj, plan, n, union(kcols, keys(snaps))))
+    est == 0 || check_memory(est, "Sorting")  # a clear with a current mask only frees memory: never refused
+    if ask
+        ms = (isempty(kcols) ? 0.0 : estimate_ms(kind, n)) + (plan === nothing ? 0.0 : filter_ms(plan, n))
+        if ms > CONFIG.too_slow_ms
+            v.refused = (key, time())
+            throw(too_slow_error(ms, "Sorting"))
+        end
+    end
+    for c in (plan === nothing ? kcols : union(kcols, plan.fcols))
+        haskey(snaps, c) || (snaps[c] = take_snapshot(v, obj, c))
+    end
+    plan, est
+end
+
+function start_sort!(v::View, @nospecialize(obj), keys::Vector{Tuple{Int,Bool,Bool}}, raw_keys, ctx, busy, on_worker, register)
+    before = @atomic v.state
+    n = before.nrows
+    key = request_key("sort", raw_keys)
+    confirmed = confirmed!(v, key)
+    cols = src_columns(v.source)
+    kcols = Int[k[1] for k in keys]
+    kind = any(c -> get(cols[c+1], "logical_type", "") == "string", kcols) ? :sort_str : :sort_num
+    calibrate = !confirmed && !isempty(keys) && needs_calibration(kind, n)
+    ask = !confirmed && !calibrate
+    snaps = Dict{Int,Snap}()
+    prepared = prepare_sort!(snaps, v, obj, kcols, before, kind, key, ask)
+    gen = v.checked_gen
+    j = Job(:sort; busy, send_progress=ctx.progress)
+    st = begin_job!(v, j)
+    register(j)
+    # A filter job can commit before begin_job!. Then the preparation was for an old filter.
+    plan, est = try
+        same = st.filters === before.filters && st.search === before.search && st.mask_gen == before.mask_gen
+        same ? prepared : prepare_sort!(snaps, v, obj, kcols, st, kind, key, ask)
+    catch e
+        finish_view_job!(v, j, ctx, nothing, e, prepared[2], "Sorting")
+        finish!(j)
+        return nothing
+    end
+    body = j -> begin  # the version of its state is 0: finish_view_job! gives the real one
+        specs = KeySpec[KeySpec(snaps[c], d, nl) for (c, d, nl) in keys]
+        if calibrate
+            local t1 = time()
+            local pj = j.paused_s
+            order_rows(j, specs, Int32[1:CALIBRATE_ROWS;], n)
+            calibrated!(kind, CALIBRATE_ROWS, time() - t1 - (j.paused_s - pj))
+            local ms = estimate_ms(kind, n) + (plan === nothing ? 0.0 : filter_ms(plan, n))
+            if ms > CONFIG.too_slow_ms
+                v.refused = (key, time())
+                throw(too_slow_error(ms, "Sorting"))
+            end
+        end
+        mask, count = plan === nothing ? (st.mask, st.count) : run_filter(j, v, obj, plan, snaps, n, nothing, on_worker)
+        mask_gen = plan === nothing ? st.mask_gen : gen
+        if isempty(keys)
+            idx = mask === nothing ? nothing : visible_rows(j, mask, count, nothing)
+            return ViewState(0, n, Any[], nothing, st.filters, st.search, mask, count, idx, mask_gen)
+        end
+        t0 = time()  # after the filter: its time must not change the rate of the sort
+        p0 = j.paused_s
+        if n > 4 * FIRST_SCREEN
+            fs = top_k(j, specs, mask, n)
+            if fs !== nothing
+                show_first!(v, j, fs, count)
+                ctx.progress(length(fs), count, "first_screen")
+            end
+        end
+        perm = order_rows(j, specs, nothing, n)
+        idx = mask === nothing ? nothing : visible_rows(j, mask, count, perm)
+        observe!(kind, n, time() - t0 - (j.paused_s - p0))
+        ViewState(0, n, Any[Dict{String,Any}("col" => c, "desc" => d, "nulls_last" => nl) for (c, d, nl) in keys],
+            perm, st.filters, st.search, mask, count, idx, mask_gen)
+    end
+    run_job!(j, body, (r, e) -> finish_view_job!(v, j, ctx, r, e, est, "Sorting"))
+    nothing
+end
+
+function start_filter!(v::View, @nospecialize(obj), filters::Vector{Any}, search_param, ctx, busy, on_worker, register)
+    n = (@atomic v.state).nrows
+    # (a new name, never given a new value: the closure of the job captures it)
+    search = search_param === nothing || isempty(get(search_param, "text", "")) ? nothing : search_param
+    plan = plan_filter(src_columns(v.source), filters, search)
     clear = isempty(filters) && search === nothing  # it only frees memory: never refused
-    est = clear ? 0 : 3 * n + 4 * n + sum(need, fcols; init=0) + maximum(need, scols; init=0)
+    est = clear ? 0 : filter_need(v, obj, plan, n)
     clear || check_memory(est, "Filtering")
     key = request_key("filter", filters, search)
     confirmed = confirmed!(v, key)
     if !confirmed && !clear
-        ms = estimate_ms(:filter, n) * max(1, length(fcols) + length(scols))
+        ms = filter_ms(plan, n)
         if ms > CONFIG.too_slow_ms
             v.refused = (key, time())
             throw(too_slow_error(ms, "Filtering"))
         end
     end
-    fsnaps = Dict{Int,Snap}(c => take_snapshot(v, obj, c) for c in fcols)
+    fsnaps = Dict{Int,Snap}(c => take_snapshot(v, obj, c) for c in plan.fcols)
     gen = v.checked_gen
     j = Job(:filter; busy, send_progress=ctx.progress)
     st = begin_job!(v, j)
     register(j)
-    phase = isempty(filters) && search !== nothing ? "search" : "filter"
     body = j -> begin  # the version of its state is 0: finish_view_job! gives the real one
         t0 = time()
         if clear
             return ViewState(0, n, st.keys, st.perm, Any[], nothing, nothing, n, nothing, -1)
         end
-        preds = RowPred[filter_pred(fsnaps[f["col"]], f) for f in filters]
         # Only for a mask from after the last command of the user: a command can change values in place
         rows = (st.mask !== nothing && st.mask_gen == gen && narrows(st.filters, st.search, filters, search)) ? rows_of_mask(st.mask, st.count) : nothing
-        mask, count = evaluate(j, preds, n, rows, phase)
-        if search !== nothing
-            # one column at a time: the worker takes its snapshot, the job uses it, and then removes it
-            cand = isempty(preds) && rows === nothing ? nothing : visible_rows(j, mask, count, nothing)
-            hit = falses(n)
-            cs = get(search, "case_sensitive", false) === true
-            for c in scols
-                check(j)
-                set_progress!(j, 0, n, "snapshot")
-                snap = on_worker(() -> take_snapshot(v, obj, c))
-                sp = search_pred(Snap[snap], search["text"], cs)
-                isempty(sp.preds) && continue
-                m2, _ = evaluate(j, RowPred[sp], n, cand, "search")
-                hit .|= m2
-            end
-            mask .&= hit
-            count = sum(mask)
-        end
+        mask, count = run_filter(j, v, obj, plan, fsnaps, n, rows, on_worker)
         idx = visible_rows(j, mask, count, st.perm)
         observe!(:filter, rows === nothing ? n : length(rows), time() - t0 - j.paused_s)
         ViewState(0, n, st.keys, st.perm, filters, search, mask, count, idx, gen)

@@ -11,6 +11,7 @@
  * - When the user types, the widget waits 150 ms after the last key. Then it sends the full filter set (the
  *   controller cancels the running job or puts the request in the queue).
  * - The search box (Ctrl+F) searches all columns, with the same delay.
+ * - Enter applies the filters now, also when they did not change: the data of the table can be different.
  */
 import type { ColumnInfo, ErrorDetail, Filter, LevelsProfile, RangeProfile, Scalar } from '../../protocol/types.ts';
 import { errorText } from '../shared/errorText.ts';
@@ -95,7 +96,7 @@ export class FilterBar {
     el.search.addEventListener('input', () => this.schedule());
     el.search.addEventListener('keydown', (ev) => {
       if (ev.key === 'Enter') {
-        this.applyNow();
+        this.applyNow(true);
         ev.preventDefault();
       } else if (ev.key === 'Escape') {
         if (el.search.value) {
@@ -120,6 +121,9 @@ export class FilterBar {
         const c = this.popCol;
         this.closePop();
         this.widgets.get(c)?.querySelector<HTMLElement>('input, button')?.focus();
+        ev.preventDefault();
+      } else if (ev.key === 'Enter' && ev.target instanceof HTMLInputElement) { // a button keeps its own Enter
+        this.applyNow(true);
         ev.preventDefault();
       }
     });
@@ -328,7 +332,7 @@ export class FilterBar {
 
   private inputKey(ev: KeyboardEvent, col: number): void {
     if (ev.key === 'Enter') {
-      this.applyNow();
+      this.applyNow(true);
       ev.preventDefault();
     } else if (ev.key === 'Escape') {
       this.grid.canvas.focus();
@@ -487,8 +491,8 @@ export class FilterBar {
     this.grid.uiChanged();
   }
 
-  /** Sends the filter set and the search now. */
-  applyNow(): void {
+  /** Sends the filter set and the search now. `again` (the Enter key): also when the view already has them. */
+  applyNow(again = false): void {
     clearTimeout(this.timer);
     this.timer = undefined;
     const { filters, errors } = toFilters(this.columns, this.state);
@@ -502,7 +506,8 @@ export class FilterBar {
     for (const [c, w] of this.widgets) w.classList.toggle('active', isActive(this.state.get(c)));
     const text = this.el.search.value;
     const search: SearchSpec | undefined = text ? (this.searchCase ? { text, case_sensitive: true } : { text }) : undefined;
-    this.grid.ctl?.filter(filters, search);
+    // Text that does not parse is not in `filters`: do not repeat the other filters without it.
+    this.grid.ctl?.filter(filters, search, again && errors.size === 0);
     this.refreshButton();
     this.grid.uiChanged();
   }
@@ -539,6 +544,11 @@ export class FilterBar {
     this.state.delete(col);
     this.rebuild(col);
     this.schedule();
+  }
+
+  /** For tests only: presses Enter in the first box of the widget of a column. */
+  enterForTest(col: number): void {
+    this.widgets.get(col)?.querySelector('input')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', cancelable: true }));
   }
 
   /** For tests only: types into the search box. */

@@ -135,9 +135,15 @@ export class ViewController {
     this.start({ kind: 'sort', keys });
   }
 
-  /** Filter and search (after the 150 ms delay of the widgets). Sets that are the same do not go out again. */
-  filter(filters: Filter[], search: SearchSpec | undefined): void {
-    if (filterKey(filters, search) === this.requestedFilterKey) {
+  /**
+   * Filter and search (after the 150 ms delay of the widgets). Sets that are the same do not go out again.
+   * With `again` (the Enter key), the applied set does: the table can change in place, and only the agent knows it.
+   * A set that runs or waits, and an empty set, still do not go out again.
+   */
+  filter(filters: Filter[], search: SearchSpec | undefined, again = false): void {
+    const active = this.pendingFilter !== null || (this.job !== null && this.job.kind !== 'sort' && !this.job.cancelling);
+    const repeat = again && !active && (filters.length > 0 || !!search?.text);
+    if (!repeat && filterKey(filters, search) === this.requestedFilterKey) {
       if (this.question && this.question.kind !== 'sort') {
         this.question = null; // the widgets went back to the filter of the view: the question has no subject
         this.cb.onChange();
@@ -219,8 +225,8 @@ export class ViewController {
     if (job.firstScreen) this.cb.onRevert();
     const code = job.cancelling ? 'CANCELLED' : e.code ?? 'INTERNAL'; // after Cancel, no question and no error
     if (code === 'TOO_SLOW') {
-      // The same path as a new request: it waits if a job of the other kind runs.
-      const retry = () => (job.kind === 'sort' ? this.sort(job.keys!) : this.filter(job.filters!, job.search));
+      // The same path as a new request: it waits if a job of the other kind runs. The refused filter can be the applied one.
+      const retry = () => (job.kind === 'sort' ? this.sort(job.keys!) : this.filter(job.filters!, job.search, true));
       this.question = { kind: job.kind, text: `${errorSentence(job.kind, code, e.message, e.detail)} ${job.kind === 'sort' ? 'Sort' : job.kind === 'search' ? 'Search' : 'Filter'} anyway?`, confirm: `${job.kind === 'sort' ? 'Sort' : job.kind === 'search' ? 'Search' : 'Filter'} anyway`, retry };
     } else if (code !== 'CANCELLED') {
       const t = errorText(job.kind, code, e.message, e.detail);

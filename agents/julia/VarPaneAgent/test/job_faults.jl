@@ -63,7 +63,7 @@ end
 function gated6(s, method; kw...)
     start, rest, first = Base.Event(), Base.Event(), Base.Event()
     c = VA.ReqCtx(0)
-    ctx = VA.ReqCtx(0, c.reply, (d, t, ph) -> (ph == "first_screen" && (notify(first); wait(rest)); nothing), c.later, c.replies, c.events)
+    ctx = VA.ReqCtx(0, c.reply, (d, t, ph) -> (ph == "first_screen" && (push!(c.events, (d, t, ph)); notify(first); wait(rest)); nothing), c.later, c.replies, c.events)
     s.busy = () -> (wait(start); false)
     s.ctx = ctx
     @test VA.handle(s, method, Dict{String,Any}(String(k) => v for (k, v) in kw))[1] === VA.DEFERRED
@@ -396,6 +396,101 @@ end
             rb = finish9(vid, b, filter(i -> x[i] <= 0.5, down)[1:5])
             @test rb["view_version"] > ra["view_version"]
             @test rb["nrows_visible"] == ra["nrows_visible"]
+        end
+        # The filter runs again in a sort after a command. y changes in place from few rows over 0.5 to many.
+        n = 20_000
+        y0, y1 = [i <= 5_000 ? 1.0 : 0.0 for i in 1:n], [i <= 5_000 ? 0.0 : 1.0 for i in 1:n]
+        over = Any[Dict{String,Any}("col" => 1, "op" => "range", "min" => 0.5)]
+        z = rand(n)
+        zdown = sortperm(z; rev=true)
+        s.ns[:b] = (z=z, y=copy(y0))
+        """A view with the filter `over` from before the last command. Gives (view ID, view, state)."""
+        function stale9()
+            s.busy = () -> false
+            s.ns[:b].y .= y0
+            s.generation += 1
+            vid = open6f(s, :b)
+            @test call6f(s, "set_filter"; view_id=vid, filters=over)["nrows_visible"] == 5_000
+            s.ns[:b].y .= y1
+            s.generation += 1
+            vid, s.views.views[vid], @atomic s.views.views[vid].state
+        end
+        nvisible9(vid, start=0) = call6f(s, "get_page"; view_id=vid, row_start=start, row_count=5, columns=Any[0])["nrows_visible"]
+        @testset "the first screen has the rows and the count of the filter that ran again" begin
+            for cancelled in (false, true)
+                vid, view, before = stale9()
+                b = gated6(s, "set_sort"; view_id=vid, keys=K6(0, true))
+                wait_first6(b)
+                _, rows = page9(vid)
+                @test rows == filter(>(5_000), zdown)[1:5]
+                @test nvisible9(vid) == 15_000
+                @test b.ctx.events == [(512, 15_000, "first_screen")] && isempty(b.ctx.replies)
+                cancelled && VA.cancel!(@atomic view.job)
+                r = end6(b)
+                @test r == (:error, "CANCELLED") || r["nrows_visible"] == 15_000
+                @test (r isa Tuple) == cancelled
+                st = @atomic view.state
+                @test nvisible9(vid) == nvisible9(vid, 14_000) == (cancelled ? 5_000 : 15_000)
+                cancelled || continue
+                @test st.mask === before.mask && st.idx === before.idx && (st.count, st.mask_gen) == (before.count, before.mask_gen)
+                @test page9(vid)[2] == 1:5
+            end
+        end
+        @testset "one snapshot for a column that is a sort key and a filter column" begin
+            vid, view, _ = stale9()
+            taken = Ref(0)
+            view.source = HookSource6(view.source, () -> (taken[] += 1))
+            @test call6f(s, "set_sort"; view_id=vid, keys=K6(1))["nrows_visible"] == 15_000
+            @test taken[] == 1
+        end
+        @testset "a filter that fails also fails the sort" begin
+            vid, view, _ = stale9()
+            s.ns[:b].y .= y0
+            @test call6f(s, "set_filter"; view_id=vid, filters=over, search=Dict{String,Any}("text" => "0.5")) isa Dict
+            s.generation += 1
+            before = @atomic view.state
+            s.on_worker = f -> throw(VA.stale_error("test"))
+            for ks in (K6(0), Any[])
+                @test call6f(s, "set_sort"; view_id=vid, keys=ks) == (:error, "STALE")
+            end
+            s.on_worker = f -> f()
+            @test (@atomic view.state) === before && (@atomic view.job) === nothing
+        end
+        @testset "an old filter that commits while a sort starts runs again" for refused in (false, true)
+            s.busy = () -> false
+            s.ns[:b].y .= y0
+            s.generation += 1
+            vid = open6f(s, :b)
+            view = s.views.views[vid]
+            a = gated6(s, "set_filter"; view_id=vid, filters=over)
+            s.ns[:b].y .= y1
+            s.generation += 1
+            source = view.source
+            # the filter completes during the snapshot of the sort, which was prepared for no filter
+            view.source = HookSource6(source, () -> begin
+                end6(a)
+                refused && (VA.MEMORY_OVERRIDE[] = () -> (4 << 30, 1 << 30))
+            end)
+            local b
+            try
+                b = gated6(s, "set_sort"; view_id=vid, keys=K6(0, true))
+            finally
+                VA.MEMORY_OVERRIDE[] = nothing
+                view.source = source
+            end
+            @test end6(a)["nrows_visible"] == 5_000
+            r = end6(b)
+            st = @atomic view.state
+            @test timedwait(() -> isempty(s.inflight), 30.0; pollint=0.001) === :ok
+            @test length(b.ctx.replies) == 1 && (@atomic view.job) === nothing
+            if refused
+                @test r == (:error, "TOO_LARGE")
+                @test (st.count, st.keys) == (5_000, [])
+            else
+                @test r isa Dict && r["nrows_visible"] == 15_000
+                @test VA.state_rows(st) == filter(>(5_000), zdown)
+                @test st.mask_gen == s.generation
+            end
         end
     end
 

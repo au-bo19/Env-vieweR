@@ -408,7 +408,7 @@ end
             @test rows(atleast(5)) == 1
             x .= [7.0, 8.0, 9.0]
             S6.generation += 1
-            sorted && @test sort6(vid, [(1, true, true)]) isa Dict  # it keeps the old mask, not from this generation
+            sorted && @test sort6(vid, [(1, true, true)])["nrows_visible"] == 3  # the sort runs the filter again
             @test rows(atleast(second)) == 3
         end
         @test rows(Any[]; search=Dict{String,Any}("text" => "ab")) == 1
@@ -417,6 +417,89 @@ end
         S6.generation += 1
         @test rows(Any[]; search=Dict{String,Any}("text" => "abc")) == 3
         delete!(NS6, :inplace)
+    end
+
+    @testset "a sort after a command runs the filter and the search again" begin
+        x, s = [1.0, 2.0, 9.0, 3.0], ["ab", "b", "abc", "c"]
+        NS6[:resort] = (x=x, s=s)
+        vid = open6("resort")
+        atleast(m) = Any[Dict{String,Any}("col" => 0, "op" => "range", "min" => m)]
+        ab = Dict{String,Any}("text" => "ab")
+        # (filters, search, the visible rows after the change)
+        cases = [("filter", atleast(5), nothing, [1, 2]), ("search", Any[], ab, [2, 4]), ("both", atleast(5), ab, [2])]
+        @testset "$name, keys $ks" for (name, filters, search, want) in cases, ks in ([(1, true, true)], [(2, false, true)], [])
+            x .= [1.0, 2.0, 9.0, 3.0]
+            s .= ["ab", "b", "abc", "c"]
+            S6.generation += 1
+            @test sort6(vid, [(1, false, true)]) isa Dict
+            @test call6("set_filter", Dict("view_id" => vid, "filters" => filters, "search" => search)) isa Dict
+            @test 3 in visible6(vid)
+            x .= [7.0, 8.0, 1.0, 2.0]
+            s .= ["b", "abc", "c", "ab"]
+            S6.generation += 1
+            @test sort6(vid, ks)["nrows_visible"] == length(want)
+            @test visible6(vid) == (isempty(ks) ? want : ref_order([x, s], ks, want))
+            st = state6(vid)
+            @test (st.count, st.mask_gen, st.filters, st.search) == (length(want), S6.generation, filters, search)
+            # no command since: the next sort uses the same mask
+            @test sort6(vid, [(1, false, false)])["nrows_visible"] == length(want)
+            @test sort6(vid, [])["nrows_visible"] == length(want)
+            @test state6(vid).mask === st.mask
+        end
+        delete!(NS6, :resort)
+    end
+
+    @testset "the limits of a sort include the filter that runs again" begin
+        n = 100_000
+        x, y = rand(Xoshiro(9), n), rand(Xoshiro(10), n)
+        NS6[:relimit] = (x=x, y=y)
+        vid = open6("relimit")
+        half = Any[Dict{String,Any}("col" => 0, "op" => "range", "min" => 0.5)]
+        change!() = (x .= 1 .- x; S6.generation += 1)
+        @test call6("set_filter", Dict("view_id" => vid, "filters" => half)) isa Dict
+        budget = Ref(0)
+        E.MEMORY_OVERRIDE[] = () -> (4 << 30, (1 << 30) + budget[])
+        try
+            budget[] = 30n  # the sort needs 20 B/row, the filter 15 more
+            @test sort6(vid, [(2, false, true)]) isa Dict
+            change!()
+            before = state6(vid)
+            @test sort6(vid, [(2, true, true)]) == (:error, "TOO_LARGE")
+            budget[] = 10n
+            @test sort6(vid, []) == (:error, "TOO_LARGE")
+            @test state6(vid) === before
+            budget[] = 40n
+            @test sort6(vid, [(2, true, true)])["nrows_visible"] == count(>=(0.5), x)
+            budget[] = 0    # no command since: a clear is never refused
+            @test sort6(vid, []) isa Dict
+        finally
+            E.MEMORY_OVERRIDE[] = nothing
+        end
+        try
+            for ks in ([(2, false, true)], [])
+                E.reset_rates!()
+                lock(() -> (E.RATES[:filter] = 1e6), E.RATES_LOCK)  # 1 ms for each row
+                @test sort6(vid, ks) isa Dict                       # the mask is current: no filter time
+                change!()
+                @test sort6(vid, ks) == (:error, "TOO_SLOW")
+                @test sort6(vid, ks)["nrows_visible"] == count(>=(0.5), x)  # one question for both
+            end
+            # the time of the filter does not change the rate of the sort
+            @test call6("set_filter", Dict("view_id" => vid, "filters" => half, "search" => Dict{String,Any}("text" => "0.5"))) == (:error, "TOO_SLOW")
+            E.reset_rates!()
+            @test call6("set_filter", Dict("view_id" => vid, "filters" => half, "search" => Dict{String,Any}("text" => "0.5"))) isa Dict
+            change!()
+            asked = Ref(0)
+            S6.on_worker = f -> (asked[] += 1; sleep(0.5); f())
+            E.reset_rates!()
+            @test sort6(vid, [(2, true, true)]) isa Dict
+            @test asked[] == 2
+            @test E.estimate_ms(:sort_num, n) < 500
+        finally
+            S6.on_worker = f -> f()
+            E.reset_rates!()
+        end
+        delete!(NS6, :relimit)
     end
 
     @testset "narrows: true only when each new row is also an old row" begin

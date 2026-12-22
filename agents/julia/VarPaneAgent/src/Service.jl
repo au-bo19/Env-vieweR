@@ -248,7 +248,7 @@ end
 function m_set_sort(s::Service, p::Dict{String,Any})
     v, obj = view_and_obj(s, p)
     keys = parse_keys(src_columns(v.source), get(p, "keys", nothing))
-    start_sort!(v, obj, keys, get(p, "keys", nothing), s.ctx, s.busy, j -> track!(s, j))
+    start_sort!(v, obj, keys, get(p, "keys", nothing), s.ctx, s.busy, s.on_worker, j -> track!(s, j))
     DEFERRED, nothing
 end
 

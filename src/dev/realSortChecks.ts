@@ -77,7 +77,11 @@ export interface RealSortSpec {
   /** Session code to send. */
   send: (code: string) => void;
   /** Re-apply: make a table `vp_r` with 1M rows, give the name a new value but keep the old one alive (data_changed), open it. */
-  reapply?: { build: string; rebind: string; open: () => Promise<OpenedTable> };
+  reapply?: {
+    build: string; rebind: string; open: () => Promise<OpenedTable>;
+    /** Changes vp_r in place: numCol becomes the row number plus `add`. */
+    inPlace: (add: number) => string;
+  };
 }
 
 export async function runRealSortChecks(t: OpenedTable, spec: RealSortSpec, out: Record<string, unknown>, check: Check): Promise<void> {
@@ -184,6 +188,26 @@ export async function runRealSortChecks(t: OpenedTable, spec: RealSortSpec, out:
         && keysOf(s) === `[[${spec.numCol},false]]` && s.firstPaintAt !== null, 60000);
       res.noteReapply = { note: note.ok, reapply: re.ok, ms: re.ms };
       check(`${L}: after a slow sort the bar says "Data changed — Reapply", and Reapply sorts the new value`, note.ok && re.ok, res.noteReapply);
+
+      // 6. A change in place gives no event. Enter applies the same filter again, and a sort applies it by itself.
+      const change = async (add: number) => {
+        spec.send(spec.reapply!.inPlace(add));
+        await sleep(1500);
+      };
+      const has = (n: number) => (s: GridSnapshot) => s.nrows === n && !s.jobText && !s.blank;
+      await change(0);
+      await r.panel.probe(5000, undefined, { kind: 'toggleFilters' });
+      await sleep(200);
+      const first = await actAndWait(r, { kind: 'filter', col: spec.numCol, min: '999000' }, has(1000), 20000);
+      await change(500_000);
+      const old = await r.panel.probe();
+      const enter = await actAndWait(r, { kind: 'filterEnter', col: spec.numCol }, has(501_000), 20000);
+      await change(0);
+      const sorted = await actAndWait(r, { kind: 'clickHeader', col: spec.numCol }, (s) => has(1000)(s) && keysOf(s) === `[[${spec.numCol},true]]`, 20000);
+      const top = (sorted.snap?.sample ?? []).map((row) => Number(row[spec.numCol]));
+      res.inPlace = { first: first.snap?.nrows, stale: old.stale, before: old.nrows, enter: enter.snap?.nrows, sorted: sorted.snap?.nrows, top: top.slice(0, 3), error: sorted.snap?.errorText };
+      check(`${L}: after a change in place, Enter applies the same filter to the current data`, first.ok && old.nrows === 1000 && !old.stale && keysOf(old) === `[[${spec.numCol},false]]` && enter.ok, res.inPlace);
+      check(`${L}: after a change in place, a sort applies the filter again`, sorted.ok && top[0] === 999_999 && top.every((v) => v >= 999_000), res.inPlace);
     } finally {
       r.panel.dispose();
     }

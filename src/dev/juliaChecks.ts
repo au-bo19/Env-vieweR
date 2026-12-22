@@ -167,6 +167,7 @@ export async function runJuliaChecks(api: VarPaneApi, res: Record<string, unknow
       reapply: {
         build: 'vp_r = light_df(1_000_000); nothing',
         rebind: 'vp_keep = vp_r; vp_r = light_df(1_000_000); nothing',
+        inPlace: (add) => `vp_r[:, :f64] = vp_r.id .+ ${add}.0; nothing`, // vp_r.f64 .= … would make a new column
         open: async () => {
           if (!(await waitForVars(api, s, ['vp_r'], 60000))) throw new Error('vp_r was not listed');
           return openTable(deps(api), s, s.vars.get('vp_r')!, control, () => {});

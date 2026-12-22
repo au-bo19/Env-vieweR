@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.2 (preview), 2026-12-22
 
 ### Changed
 
@@ -27,7 +27,7 @@
 - **Cancel**, a failed sort or filter, and **Sort anyway** no longer leave the header or the filter boxes different from the rows.
 - A search for a number or a date did not find all rows if you typed the text gradually.
 - After a filter for the value `0`, a filter for `false` (or the opposite) could show incorrect rows.
-- A filter or search after an in-place change (`df["n"] = ...`) examines all rows of the current data, and a sort uses the new values.
+- A filter or search after an in-place change (`df["n"] = ...`) examines all rows of the current data, and a sort uses the new values. A sort also applies the active filter and search again, if you ran code after them. To apply the same filter again, press **Enter** in its box.
 - Range filters keep their exact bounds after **Reopen**, refuse impossible dates and times (2024-02-31, 25:99), and select the correct rows around clock changes.
 - Python: a range filter without bounds kept NaN rows. An infinite bound on an integer column failed. Bounds on float32 columns were rounded.
 - Julia: a number outside the range of an integer column (for example a maximum of -1 on an unsigned column) no longer finds the smallest or largest values. A search for a date finds the rows of a day whose midnight a clock change skips or repeats.

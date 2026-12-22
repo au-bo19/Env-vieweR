@@ -12,6 +12,10 @@ memory budget, and starts a job. The request stays in progress until the job rep
 - View.new_version() gives each version at the moment when the rows change, so versions never go down.
 - A filter examines only the current visible rows when the new set only makes the old set narrower, and no command
   of the user ran after the old filter: a command can change values in place, and then the old mask is not correct.
+- For the same reason, a sort (also a clear of the sort) runs the filter and the search again on all rows when a
+  command ran after them. It does this before its first screen, which then has the new number of visible rows. The
+  memory check, the time estimate and its confirmation are for both. If the filter fails, the sort fails. Without
+  a command, a sort uses the mask again.
 - A MemoryError in a job becomes TOO_LARGE (the safety net for the limits that the budget cannot see).
 - One assignment replaces the state of the view (ViewState), so that pages always read a consistent state.
 """
@@ -78,6 +82,7 @@ class ViewJob(Job):
         super().__init__(kind, busy_check, progress)
         self.first: Any = None
         self.first_version = 0
+        self.first_visible = 0  # the number of visible rows of the sort, for the pages of its first screen
         self.waiting: List[Tuple[Any, Callable[[], Any]]] = []
 
 
@@ -266,13 +271,15 @@ def sort_bytes(cols: Sequence[ECol], n: int) -> int:
     return need
 
 
-def filter_bytes(cols: Sequence[ECol], n: int) -> int:
+def filter_bytes(cols: Sequence[ECol], n: int, shared: Sequence[ECol] = ()) -> int:
+    """shared: the columns of a sort in the same job. sort_bytes() counts their copies."""
     need = int(cost.PEAK["filter"] * n + cost.KEPT["filter_visible"] * n)
     size = CHUNK * 4
     for col in cols:
-        need += col.copy_bytes(False)
-        if isinstance(col, ObjStr) and pa_mod() is not None:
-            need += 2 * string_bytes_estimate(col)
+        if col not in shared:
+            need += col.copy_bytes(False)
+            if isinstance(col, ObjStr) and pa_mod() is not None:
+                need += 2 * string_bytes_estimate(col)
         if isinstance(col, PolarsStr):
             size = n
         elif isinstance(col, (ArrowStr, ObjStr)) or (isinstance(col, ArrowCol) and col.is_str):
@@ -310,11 +317,12 @@ def begin_job(view: Any, job: ViewJob) -> ViewState:
         return view.state
 
 
-def _show_first(view: Any, job: ViewJob, rows: Any) -> None:
+def _show_first(view: Any, job: ViewJob, rows: Any, visible: int) -> None:
     with view.lock:
         if job.cancelled:  # a newer job can be the job of the view now
             raise Cancelled(job.reason)
         job.first_version = view.new_version()
+        job.first_visible = visible
         job.first = rows
 
 
@@ -353,21 +361,53 @@ def start_sort(view: Any, obj: Any, keys: List[Tuple[int, bool, bool]], raw_keys
     n = view.state.nrows
     key = request_key("sort", raw_keys)
     confirmed = view.conf.confirmed(key)
-    cols = engine_columns(view, obj, [k[0] for k in keys]) if keys else {}
-    est = sort_bytes([cols[k[0]] for k in keys], n) + int(cost.KEPT["sort"] * n) if keys else 0
-    if keys:
-        cost.check_memory(est, "Sorting")
+    gen = view.checked_gen
+    verb = "Sorting" if keys else "Filtering"  # a clear does work only when the filter runs again
+
+    def prepare(st: ViewState) -> Tuple[Dict[int, ECol], Optional[Tuple[List[int], List[int]]], int]:
+        """(the engine columns, the columns of the filter and the search if they must run again, the memory estimate)"""
+        again = filter_columns(view, st.filters, st.search) if st.mask is not None and st.mask_gen != gen else None
+        sort_cols = [k[0] for k in keys]
+        if again is None:
+            cols = engine_columns(view, obj, sort_cols) if keys else {}
+        else:
+            need = sorted({*sort_cols, *again[0], *again[1]})
+            for c in need:  # the command can change strings in the same array, and then the converted ones are old
+                if view.source.columns[c].get("role") != "index":
+                    view.converted.pop(c, None)
+            cols = engine_columns(view, obj, need)
+        by = [cols[c] for c in sort_cols]
+        est = sort_bytes(by, n) + int(cost.KEPT["sort"] * n) if keys else 0
+        if again is not None:
+            est += filter_bytes([cols[c] for c in sorted({*again[0], *again[1]})], n, by)
+        if keys or again is not None:  # else a clear only frees memory: never refused
+            cost.check_memory(est, verb)
+        return cols, again, est
+
+    seen = view.state
+    cols, again, est = prepare(seen)
     job = ViewJob("sort", busy_check, ctx.progress)
     st = begin_job(view, job)
     register(job)
+    error: Optional[BaseException] = None
+    if st.mask is not seen.mask:  # a filter completed in the meantime
+        try:
+            cols, again, est = prepare(st)
+        except BaseException as e:  # noqa: BLE001 - this is the job of the view now, so the job must reply
+            error = e
+
+    def allow(ms: float) -> None:
+        if not confirmed and ms > config.TOO_SLOW_MS:
+            view.conf.refuse(key)
+            raise cost.too_slow(ms, verb)
 
     def body(job: ViewJob) -> ViewState:  # its version is 0: _finish gives the real one
+        if error is not None:
+            raise error
         t0 = time.monotonic()
-        if not keys:
-            idx = None
-            if st.mask is not None:
-                idx = rows_of_mask(job, st.mask, st.count, n) if np_mod() is not None else st.idx
-            return ViewState(0, n, [], None, st.filters, st.search, st.mask, st.count, idx, st.mask_gen)
+        mask, count, mask_gen = st.mask, st.count, st.mask_gen
+        ms = filter_s = 0.0
+        ready: Dict[int, ECol] = {}
         conv_cache: Dict[int, ECol] = {}
 
         def convert(col: ECol) -> ECol:
@@ -379,37 +419,43 @@ def start_sort(view: Any, obj: Any, keys: List[Tuple[int, bool, bool]], raw_keys
                         return conv_cache[c]
             return col
 
-        specs = [Spec(convert(cols[c]).ready(True, job.check), d, nl) for c, d, nl in keys]
-        kind = sort_kind(specs[0].col)
-        python = np_mod() is None or any(isinstance(s.col, PyCol) for s in specs)
-        if not confirmed:
-            if not python and cost.needs_calibration(kind, n):
-                np = np_mod()
-                t1 = time.monotonic()
-                order(job, specs, np.arange(cost.CALIBRATE_ROWS, dtype=np.int32), convert)
-                cost.calibrated(kind, cost.CALIBRATE_ROWS, time.monotonic() - t1)
-            ms = cost.estimate_ms(kind, n)
-            if ms > config.TOO_SLOW_MS:
-                view.conf.refuse(key)
-                raise cost.too_slow(ms, "Sorting")
+        if keys:
+            specs = [Spec(convert(cols[c]).ready(True, job.check), d, nl) for c, d, nl in keys]
+            ready = {k[0]: s.col for k, s in zip(keys, specs)}
+            kind = sort_kind(specs[0].col)
+            python = np_mod() is None or any(isinstance(s.col, PyCol) for s in specs)
+            if not confirmed:
+                if not python and cost.needs_calibration(kind, n):
+                    np = np_mod()
+                    t1 = time.monotonic()
+                    order(job, specs, np.arange(cost.CALIBRATE_ROWS, dtype=np.int32), convert)
+                    cost.calibrated(kind, cost.CALIBRATE_ROWS, time.monotonic() - t1)
+                ms = cost.estimate_ms(kind, n)
+        if again is None:
+            allow(ms)
+        else:
+            t1, paused = time.monotonic(), job.paused_s
+            mask, count = _run_filter(job, view, n, st.filters, st.search, again, cols, ready, lambda x: allow(ms + x))
+            mask_gen = gen
+            filter_s = time.monotonic() - t1 - (job.paused_s - paused)
+        if not keys:
+            return ViewState(0, n, [], None, st.filters, st.search, mask, count, _visible_idx(job, mask, count, None, n), mask_gen)
         if python:
             perm = _py_sort(job, specs, n)
         else:
             fs = None
             if n > 4 * FIRST_SCREEN:
-                fs = top_k(job, specs, _visible_fn(st.mask), FIRST_SCREEN, convert)
+                fs = top_k(job, specs, _visible_fn(mask), FIRST_SCREEN, convert)
             if fs is not None:
-                _show_first(view, job, fs)
-                ctx.progress(len(fs), st.nvisible, "first_screen")
+                _show_first(view, job, fs, count)
+                ctx.progress(len(fs), count, "first_screen")
             perm = order(job, specs, None, convert)
-        idx = None
-        if st.mask is not None:
-            idx = visible_rows(job, st.mask, st.count, perm, n) if np_mod() is not None else array("i", [r for r in perm if st.mask[r]])
-        cost.observe(kind, n, time.monotonic() - t0 - job.paused_s)
+        idx = _visible_idx(job, mask, count, perm, n)
+        cost.observe(kind, n, time.monotonic() - t0 - job.paused_s - filter_s)
         return ViewState(0, n, [{"col": c, "desc": d, "nulls_last": nl} for c, d, nl in keys], perm,
-                         st.filters, st.search, st.mask, st.count, idx, st.mask_gen)
+                         st.filters, st.search, mask, count, idx, mask_gen)
 
-    run_job(job, body, lambda r, e: _finish(view, job, ctx, r, e, est, "Sorting"))
+    run_job(job, body, lambda r, e: _finish(view, job, ctx, r, e, est, verb))
 
 
 def _py_sort(job: Job, specs: Sequence[Spec], n: int) -> Any:
@@ -442,17 +488,70 @@ def _utf8_query(filters: List[Dict[str, Any]], search: Optional[Dict[str, Any]],
     return out, search
 
 
+def filter_columns(view: Any, filters: List[Dict[str, Any]], search: Optional[Dict[str, Any]]) -> Tuple[List[int], List[int]]:
+    """The columns that the filters read, and the columns that the search reads."""
+    scols = [c for c, i in enumerate(view.source.columns) if search and i.get("filterable")
+             and i.get("logical_type") in ("string", "categorical", "int8", "int16", "int32", "int64", "uint8", "uint16",
+                                           "uint32", "uint64", "float32", "float64", "date", "datetime")]
+    return sorted({f["col"] for f in filters}), scols
+
+
+def _run_filter(job: Job, view: Any, n: int, filters: List[Dict[str, Any]], search: Optional[Dict[str, Any]],
+                by: Tuple[List[int], List[int]], cols: Dict[int, ECol], ready: Dict[int, ECol], allow: Callable[[float], None],
+                old: Optional[ViewState] = None) -> Tuple[Any, int]:
+    """(mask, count) of the filters and the search, for a filter job and for a sort. by: filter_columns().
+    ready: the columns of `cols` that are ready already. allow(ms) raises when the estimated time is too long.
+    old: a state that has all the rows that can pass, else the function examines all rows."""
+    t0, paused = time.monotonic(), job.paused_s
+    fcols, scols = by
+    phase = "search" if search and not filters else "filter"
+    ecols = {}
+    for c in sorted({*fcols, *scols}):
+        col = ready[c] if c in ready else cols[c]
+        ecols[c] = to_arrow(job, view, c, col) if isinstance(col, ObjStr) else col
+    python = np_mod() is None or any(isinstance(col, PyCol) for col in ecols.values())
+    ecols = {c: col.ready(python, job.check) for c, col in ecols.items()}
+    if python:
+        pcs = {c: (x if isinstance(x, PyCol) else PyCol(x.info, _py_values(x), getattr(x, "levels", None))) for c, x in ecols.items()}
+        pred = py_predicate({c: pcs[c] for c in fcols}, filters, search, {c: pcs[c] for c in scols}, job.check)
+        allow(cost.estimate_ms("filter_py", n))
+        flags = bytearray(n)
+        for r in range(n):
+            if r % 16 == 0:  # often: a regular expression can take a long time for each row (Python re backtracks)
+                job.check()
+                if r % 65536 == 0:
+                    job.set_progress(r, n, phase)
+            if pred(r):
+                flags[r] = 1
+        np = np_mod()
+        # With numpy, the mask is always packed bits (sorts use it again).
+        mask = flags if np is None else np.packbits(np.frombuffer(bytes(flags), dtype=np.uint8).astype(bool), bitorder="little")
+        return mask, sum(flags)
+    allow(0.0)
+    fc, sc = {c: ecols[c] for c in fcols}, {c: ecols[c] for c in scols}
+    plan = compile_plan(fc, *_utf8_query(filters, search, fc, sc), sc)
+    rows = rows_of_mask(job, old.mask, old.count, n) if old is not None else None
+    mask, count = evaluate(job, plan, n, rows, phase)
+    cost.observe("filter_num", n if rows is None else len(rows), time.monotonic() - t0 - (job.paused_s - paused))
+    return mask, count
+
+
+def _visible_idx(job: Job, mask: Any, count: int, perm: Any, n: int) -> Any:
+    """The visible rows in sort order (perm) or in table order. None without a filter."""
+    if mask is None:
+        return None
+    if np_mod() is not None:
+        return visible_rows(job, mask, count, perm, n)
+    return array("i", [r for r in (range(n) if perm is None else perm) if mask[r]])
+
+
 def start_filter(view: Any, obj: Any, filters: List[Dict[str, Any]], search: Optional[Dict[str, Any]], ctx: Any,
                  busy_check: Callable[[], bool], register: Callable[[Job], None]) -> None:
     n = view.state.nrows
-    infos = view.source.columns
     if search is not None and not search.get("text"):
         search = None
-    fcols = sorted({f["col"] for f in filters})
-    scols = [c for c, i in enumerate(infos) if search and i.get("filterable")
-             and i.get("logical_type") in ("string", "categorical", "int8", "int16", "int32", "int64", "uint8", "uint16",
-                                           "uint32", "uint64", "float32", "float64", "date", "datetime")]
-    cols = engine_columns(view, obj, sorted(set(fcols) | set(scols)))
+    by = filter_columns(view, filters, search)
+    cols = engine_columns(view, obj, sorted({*by[0], *by[1]}))
     est = filter_bytes(list(cols.values()), n) if filters or search else 0
     if est:  # a clear only frees memory: never refused
         cost.check_memory(est, "Filtering")
@@ -462,54 +561,18 @@ def start_filter(view: Any, obj: Any, filters: List[Dict[str, Any]], search: Opt
     job = ViewJob("filter", busy_check, ctx.progress)
     st = begin_job(view, job)
     register(job)
-    phase = "search" if search and not filters else "filter"
+
+    def allow(ms: float) -> None:
+        if not confirmed and ms > config.TOO_SLOW_MS:
+            view.conf.refuse(key)
+            raise cost.too_slow(ms, "Filtering")
 
     def body(job: ViewJob) -> ViewState:  # its version is 0: _finish gives the real one
-        t0 = time.monotonic()
         if not filters and not search:
             return ViewState(0, n, st.keys, st.perm, [], None, None, None, None)
-        python = np_mod() is None or any(isinstance(c, PyCol) for c in cols.values())
-        ecols = {c: col.ready(python, job.check) for c, col in cols.items()}
-        for c, col in cols.items():
-            if isinstance(col, ObjStr):
-                ecols[c] = to_arrow(job, view, c, col)
-                python = python or isinstance(ecols[c], PyCol)
-        if python:
-            pcs = {c: (x if isinstance(x, PyCol) else PyCol(x.info, _py_values(x), getattr(x, "levels", None))) for c, x in ecols.items()}
-            pred = py_predicate({c: pcs[c] for c in fcols}, filters, search, {c: pcs[c] for c in scols}, job.check)
-            if not confirmed and cost.estimate_ms("filter_py", n) > config.TOO_SLOW_MS:
-                view.conf.refuse(key)
-                raise cost.too_slow(cost.estimate_ms("filter_py", n), "Filtering")
-            mask = bytearray(n)
-            rows = []
-            for r in range(n):
-                if r % 16 == 0:  # often: a regular expression can take a long time for each row (Python re backtracks)
-                    job.check()
-                    if r % 65536 == 0:
-                        job.set_progress(r, n, phase)
-                if pred(r):
-                    mask[r] = 1
-                    rows.append(r)
-            np = np_mod()
-            if np is not None:
-                # With numpy, the mask is always packed bits (sorts use it again).
-                bits = np.packbits(np.frombuffer(bytes(mask), dtype=np.uint8).astype(bool), bitorder="little")
-                idx = visible_rows(job, bits, len(rows), st.perm, n)
-                return ViewState(0, n, st.keys, st.perm, filters, search, bits, len(rows), idx, gen)
-            if st.perm is not None:
-                idx = array("i", [r for r in st.perm if mask[r]])
-            else:
-                idx = array("i", rows)
-            return ViewState(0, n, st.keys, st.perm, filters, search, mask, len(idx), idx, gen)
-        fc, sc = {c: ecols[c] for c in fcols}, {c: ecols[c] for c in scols}
-        plan = compile_plan(fc, *_utf8_query(filters, search, fc, sc), sc)
-        rows = None
-        if st.mask is not None and st.mask_gen == gen and narrows(st.filters, st.search, filters, search):
-            rows = rows_of_mask(job, st.mask, st.count, n)
-        mask, count = evaluate(job, plan, n, rows, phase)
-        idx = visible_rows(job, mask, count, st.perm, n)
-        cost.observe("filter_num", n if rows is None else len(rows), time.monotonic() - t0 - job.paused_s)
-        return ViewState(0, n, st.keys, st.perm, filters, search, mask, count, idx, gen)
+        old = st if st.mask is not None and st.mask_gen == gen and narrows(st.filters, st.search, filters, search) else None
+        mask, count = _run_filter(job, view, n, filters, search, by, cols, {}, allow, old)
+        return ViewState(0, n, st.keys, st.perm, filters, search, mask, count, _visible_idx(job, mask, count, st.perm, n), gen)
 
     run_job(job, body, lambda r, e: _finish(view, job, ctx, r, e, est, "Filtering"))
 

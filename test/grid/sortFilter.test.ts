@@ -297,6 +297,105 @@ describe('view controller', () => {
     assert.equal(sent.length, 1);
   });
 
+  // After an in-place change of the table, only the agent knows that the rows of the filter are old.
+  const A: Filter[] = [{ col: 1, op: 'contains', text: 'a' }];
+  const B: Filter[] = [{ col: 1, op: 'contains', text: 'b' }];
+  const tooSlow = () => Object.assign(new Error('slow'), { code: 'TOO_SLOW' as const, detail: { estimated_ms: 45_000 } });
+
+  test('Enter sends the applied filter again, and the new row count applies', async () => {
+    const { ctl, sent } = setup();
+    ctl.filter(A, { text: 'x' });
+    sent[0]!.resolve({ view_version: 2, nrows_visible: 40, nrows_total: 100 });
+    await flush();
+    ctl.filter(A, { text: 'x' });
+    assert.equal(sent.length, 1, 'without `again`, the same set does not go out');
+    ctl.filter(A, { text: 'x' }, true);
+    assert.equal(sent.length, 2, 'the repeat goes out');
+    assert.deepEqual(sent[1]!.arg, { filters: A, search: { text: 'x' } });
+    sent[1]!.resolve({ view_version: 3, nrows_visible: 55, nrows_total: 100 });
+    await flush();
+    assert.equal(ctl.nrowsVisible, 55);
+    assert.deepEqual(ctl.applied, { keys: [], filters: A, search: { text: 'x' }, version: 3, nrowsVisible: 55 });
+    assert.equal(ctl.job, null);
+  });
+
+  test('Enter does not restart the same filter while it runs or waits, and does not send an empty set', async () => {
+    const { ctl, sent, cancelled } = setup();
+    ctl.filter([], undefined, true);
+    ctl.filter([], { text: '' }, true);
+    assert.equal(sent.length, 0, 'an empty set');
+    ctl.filter(A, undefined);
+    ctl.filter(A, undefined, true);
+    assert.equal(sent.length, 1, 'the same set runs');
+    sent[0]!.resolve({ view_version: 2, nrows_visible: 40, nrows_total: 100 });
+    await flush();
+    ctl.filter(A, undefined, true);
+    ctl.filter(A, undefined, true);
+    assert.equal(sent.length, 2, 'the repeat itself runs');
+    assert.deepEqual(cancelled, []);
+  });
+
+  test('a repeated filter waits for a running sort, one time', async () => {
+    const { ctl, sent, cancelled } = setup({ filters: A, nrowsVisible: 40 });
+    ctl.sort([K(0)]);
+    ctl.filter(A, undefined, true);
+    ctl.filter(A, undefined, true);
+    assert.equal(sent.length, 1);
+    sent[0]!.resolve({ view_version: 2, nrows_visible: 40, nrows_total: 100 });
+    await flush();
+    assert.deepEqual(sent.map((s) => s.kind), ['sort', 'filter']);
+    assert.deepEqual(sent[1]!.arg, { filters: A, search: undefined });
+    assert.deepEqual(cancelled, []);
+  });
+
+  test('a repeated filter removes the question about another filter', async () => {
+    const { ctl, sent } = setup({ filters: A, nrowsVisible: 40 });
+    ctl.filter(B, undefined);
+    sent[0]!.reject(tooSlow());
+    await flush();
+    assert.ok(ctl.question);
+    ctl.filter(A, undefined, true);
+    assert.equal(ctl.question, null);
+    assert.equal(sent.length, 2);
+    assert.deepEqual(sent[1]!.arg, { filters: A, search: undefined });
+  });
+
+  test('a repeated filter that is too slow asks, and Filter anyway sends it', async () => {
+    const { ctl, sent } = setup({ filters: A, nrowsVisible: 40 });
+    ctl.filter(A, undefined, true);
+    sent[0]!.reject(tooSlow());
+    await flush();
+    ctl.question!.retry();
+    assert.equal(ctl.question, null);
+    assert.equal(sent.length, 2);
+    assert.deepEqual(sent[1]!.arg, sent[0]!.arg);
+  });
+
+  test('Cancel of a repeated filter keeps the filter, and Enter sends it again', async () => {
+    const { ctl, sent } = setup({ filters: A, nrowsVisible: 40 });
+    ctl.filter(A, undefined, true);
+    ctl.cancel();
+    ctl.filter(A, undefined, true);
+    assert.equal(sent.length, 2, 'a job that is being cancelled does not count as running');
+    await flush();
+    assert.equal(ctl.job?.req, sent[1]!.req);
+    ctl.cancel();
+    await flush();
+    assert.equal(ctl.job, null);
+    assert.deepEqual(ctl.applied.filters, A);
+    assert.equal(ctl.nrowsVisible, 40);
+  });
+
+  test('a sort of a filtered view can change the number of visible rows', async () => {
+    const { ctl, sent, ev } = setup({ filters: A, search: { text: 'x' }, nrowsVisible: 40 });
+    ctl.sort([K(0)]);
+    sent[0]!.resolve({ view_version: 2, nrows_visible: 55, nrows_total: 100 });
+    await flush();
+    assert.equal(ctl.nrowsVisible, 55);
+    assert.deepEqual(ctl.applied, { keys: [K(0)], filters: A, search: { text: 'x' }, version: 2, nrowsVisible: 55 });
+    assert.equal(ev.results[0]!.nrows_visible, 55);
+  });
+
   test('progress: a busy note, then after 1 s a percentage; the first screen asks for a refetch', async () => {
     const { ctl, sent, ev, tick } = setup();
     ctl.sort([K(0)]);
