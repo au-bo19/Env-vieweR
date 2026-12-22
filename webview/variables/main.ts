@@ -138,7 +138,7 @@ function makeSlot(): Slot {
   const el = document.createElement('div');
   el.className = 'row';
   el.setAttribute('role', 'treeitem');
-  el.innerHTML = '<span class="c name"><span class="tw"></span><span class="nm"></span></span><span class="c type"></span><span class="c size"></span><span class="c val"></span><button class="open" title="Open in table viewer" tabindex="-1">⊞</button>';
+  el.innerHTML = '<span class="c name"><span class="tw"></span><span class="nm"></span></span><span class="c type"></span><span class="c size"></span><span class="c val"></span><button class="open" tabindex="-1"><span class="table">⊞</span><svg class="eye" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 8s2.4-4.2 6.5-4.2S14.5 8 14.5 8s-2.4 4.2-6.5 4.2S1.5 8 1.5 8z" fill="none" stroke="currentColor" stroke-width="1.2"/><circle cx="8" cy="8" r="2" fill="currentColor"/></svg></button>';
   list.appendChild(el);
   return { el, key: '', version: -1, index: -1 };
 }
@@ -176,6 +176,8 @@ function fill(slot: Slot, row: Row, index: number): void {
     // The tooltip also contains Type and Size, which a narrow pane hides.
     el.title = `${v.name}: ${v.type_name}${v.shape ? ` [${v.shape.join(' × ')}]` : ''}${size ? ` · ${size}` : ''}\n${v.summary}`;
     if (v.viewable) el.classList.add('viewable');
+    else if (v.previewable) el.classList.add('previewable');
+    (el.lastElementChild as HTMLElement).title = v.viewable ? 'Open in table viewer' : 'Preview the first rows (runs the query)';
     if (v.kind === 'lazy') el.classList.add('lazy');
   } else {
     nm.textContent = row.text ?? '';
@@ -278,8 +280,11 @@ function toggle(row: Row): void {
   scheduleRender();
 }
 
+/** The table viewer opens this value, or a preview of it. */
+const opens = (row: Row): boolean => !!row.info && (row.info.viewable || !!row.info.previewable);
+
 function open(row: Row): void {
-  if (row.type === 'var' && row.info!.viewable && current) send({ kind: 'open', sessionId: current, info: row.info! });
+  if (row.type === 'var' && opens(row) && current) send({ kind: 'open', sessionId: current, info: row.info! });
 }
 
 function select(key: string | null): void {
@@ -293,7 +298,7 @@ list.addEventListener('click', (e) => {
   if (!row) return;
   select(row.key);
   const t = e.target as HTMLElement;
-  if (t.classList.contains('open')) open(row);
+  if (t.closest('.open')) open(row);
   else if (row.type === 'error' && row.logs) send({ kind: 'showLogs' });
   else if (t.classList.contains('tw') || row.type === 'group' || row.type === 'more') {
     if (row.type === 'more') loadMore(row);
@@ -303,7 +308,7 @@ list.addEventListener('click', (e) => {
 list.addEventListener('dblclick', (e) => {
   const row = rowAt(e.target);
   if (!row || row.type !== 'var') return;
-  if (row.info!.viewable) open(row);
+  if (opens(row)) open(row);
   else if (row.info!.has_children) toggle(row);
 });
 list.addEventListener('keydown', (e) => {
@@ -317,7 +322,7 @@ list.addEventListener('keydown', (e) => {
     case 'End': i = rows.length - 1; break;
     case 'ArrowRight': if (row && !row.expanded && (row.type === 'group' || row.info?.has_children)) toggle(row); e.preventDefault(); return;
     case 'ArrowLeft': if (row?.expanded) toggle(row); e.preventDefault(); return;
-    case 'Enter': if (row) (row.type === 'more' ? loadMore(row) : row.info?.viewable ? open(row) : toggle(row)); e.preventDefault(); return;
+    case 'Enter': if (row) (row.type === 'more' ? loadMore(row) : opens(row) ? open(row) : toggle(row)); e.preventDefault(); return;
     case 'c':
       if ((e.ctrlKey || e.metaKey) && row?.info) {
         send({ kind: 'copy', text: row.info.name });

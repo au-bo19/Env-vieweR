@@ -454,6 +454,32 @@
             },
             "method": {
               "type": "string",
+              "const": "estimate_collect"
+            },
+            "params": {
+              "$ref": "#/definitions/EstimateCollectParams"
+            }
+          },
+          "required": [
+            "type",
+            "id",
+            "method",
+            "params"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "request"
+            },
+            "id": {
+              "$ref": "#/definitions/ReqId"
+            },
+            "method": {
+              "type": "string",
               "const": "close_view"
             },
             "params": {
@@ -645,6 +671,10 @@
       "properties": {
         "path": {
           "$ref": "#/definitions/Path"
+        },
+        "preview": {
+          "type": "boolean",
+          "description": "Run a lazy query and open a view of its first rows. The agent does this only for a `previewable` value and only when the user asks for it. The request is a job: it replies when the query is complete, and `cancel` stops it."
         }
       },
       "required": [
@@ -977,6 +1007,24 @@
       ],
       "additionalProperties": false
     },
+    "EstimateCollectParams": {
+      "type": "object",
+      "properties": {
+        "view_id": {
+          "type": "string",
+          "description": "A view that open_view made with `preview`."
+        },
+        "full": {
+          "type": "boolean",
+          "description": "Run the full query to count its rows, without a time limit. If absent, the agent does only quick work."
+        }
+      },
+      "required": [
+        "view_id"
+      ],
+      "additionalProperties": false,
+      "description": "The size that the full result of a previewed query would have."
+    },
     "CloseViewParams": {
       "type": "object",
       "properties": {
@@ -1064,6 +1112,9 @@
           "$ref": "#/definitions/EstimateSizeResult"
         },
         {
+          "$ref": "#/definitions/EstimateCollectResult"
+        },
+        {
           "$ref": "#/definitions/Empty"
         }
       ],
@@ -1144,6 +1195,10 @@
         "viewable": {
           "type": "boolean",
           "description": "The table viewer can open this value."
+        },
+        "previewable": {
+          "type": "boolean",
+          "description": "A lazy query: the table viewer can show its first rows (open_view with `preview`), which runs the query. If absent, false."
         }
       },
       "required": [
@@ -1234,6 +1289,19 @@
           "items": {
             "$ref": "#/definitions/ColumnInfo"
           }
+        },
+        "preview": {
+          "type": "object",
+          "properties": {
+            "complete": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "complete"
+          ],
+          "additionalProperties": false,
+          "description": "Only for a preview. `complete`: the query has no more rows than the preview."
         }
       },
       "required": [
@@ -1601,6 +1669,26 @@
       ],
       "additionalProperties": false
     },
+    "EstimateCollectResult": {
+      "type": "object",
+      "properties": {
+        "complete": {
+          "type": "boolean",
+          "description": "True: `nrows` is the exact row count and `bytes` is an estimate. False: they are minimum values from a count that stopped early, or they are absent when only the full query can tell."
+        },
+        "nrows": {
+          "$ref": "#/definitions/Count"
+        },
+        "bytes": {
+          "$ref": "#/definitions/Count",
+          "description": "In the unit of `VarInfo.size_bytes` of the collected table."
+        }
+      },
+      "required": [
+        "complete"
+      ],
+      "additionalProperties": false
+    },
     "Empty": {
       "type": "object",
       "additionalProperties": false,
@@ -1658,6 +1746,7 @@
         "NOT_FOUND",
         "UNSUPPORTED",
         "BAD_REQUEST",
+        "QUERY_FAILED",
         "INTERNAL",
         "DISCONNECTED"
       ]
@@ -2075,6 +2164,22 @@
           ],
           "additionalProperties": false
         },
+        "estimate_collect": {
+          "type": "object",
+          "properties": {
+            "params": {
+              "$ref": "#/definitions/EstimateCollectParams"
+            },
+            "result": {
+              "$ref": "#/definitions/EstimateCollectResult"
+            }
+          },
+          "required": [
+            "params",
+            "result"
+          ],
+          "additionalProperties": false
+        },
         "close_view": {
           "type": "object",
           "properties": {
@@ -2119,6 +2224,7 @@
         "column_profile",
         "get_cell",
         "estimate_size",
+        "estimate_collect",
         "close_view",
         "cancel"
       ],
@@ -2137,6 +2243,7 @@
         "column_profile",
         "get_cell",
         "estimate_size",
+        "estimate_collect",
         "close_view",
         "cancel"
       ]

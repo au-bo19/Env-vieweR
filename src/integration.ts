@@ -16,6 +16,7 @@ import { openMockTable, runFullGridBench, runPlan, waitForSnapshot, type GridBen
 import { runPythonChecks, runPythonGridBench, runPythonSortBench } from './dev/pythonChecks.ts';
 import { runJuliaChecks, runJuliaGridBench, runJuliaSortBench } from './dev/juliaChecks.ts';
 import { runNotebookChecks } from './dev/notebookChecks.ts';
+import { runPreviewChecks } from './dev/previewChecks.ts';
 import { runMockSortChecks } from './dev/sortChecks.ts';
 import { runSoak } from './dev/soak.ts';
 
@@ -43,6 +44,7 @@ export async function runIntegrationCheck(api: VarPaneApi, outPath: string, acti
   if (process.env.VARPANE_INTEGRATION_SUITE === 'nb') return runNbSuite(api, outPath);
   if (process.env.VARPANE_INTEGRATION_SUITE === 'settings') return runSettingsSuite(api, outPath);
   if (process.env.VARPANE_INTEGRATION_SUITE === 'sortmock') return runSortMockOnly(api, outPath);
+  if (process.env.VARPANE_INTEGRATION_SUITE === 'preview') return runPreviewOnly(api, outPath);
   if (process.env.VARPANE_INTEGRATION_SUITE === 'sort') return runSortBenchSuite(api, outPath);
   if (process.env.VARPANE_INTEGRATION_SUITE === 'soak') return finish(outPath, await runSoak(api, outPath, REPO));
   // The mock checks get lists on demand, as if the Variables pane were visible. The demand ends before the Python checks.
@@ -108,6 +110,7 @@ export async function runIntegrationCheck(api: VarPaneApi, outPath: string, acti
 
     // Real Python sessions (terminal REPL, basic REPL, Native REPL server), the Variables pane.
     await runPythonChecks(api, res, check, REPO);
+    await runPreviewChecks(api, res, check);
 
     // Real Julia sessions (a plain REPL through the startup line, the VSCodeServer path).
     await runJuliaChecks(api, res, check, REPO);
@@ -272,6 +275,24 @@ async function runSettingsSuite(api: VarPaneApi, outPath: string): Promise<void>
     await vscode.workspace.getConfiguration('envViewer').update('memoryReserveMB', 2048, vscode.ConfigurationTarget.Global);
     check('a change of a budget setting applies to new sessions', await until(() => vars.VARPANE_MEMORY_RESERVE_MB === '2048', 5000));
     check('the token is still not in process.env after the change', !tokenInHost());
+  } catch (e) {
+    check('no exception', false, (e as Error).stack ?? String(e));
+  }
+  res.checks = checks;
+  res.ok = checks.every((c) => c.ok);
+  await finish(outPath, res);
+}
+
+/** Only the checks of the previews of lazy queries (node test/integration/run.mjs --suite preview), for development. */
+async function runPreviewOnly(api: VarPaneApi, outPath: string): Promise<void> {
+  const res: Record<string, unknown> = { vscode: vscode.version, platform: process.platform, startedAt: new Date().toISOString() };
+  const checks: { name: string; ok: boolean; detail?: unknown }[] = [];
+  const check = (name: string, ok: boolean, detail?: unknown) => {
+    checks.push({ name, ok, detail });
+    api.log.info(`${ok ? 'PASS' : 'FAIL'} ${name} ${JSON.stringify(detail)}`);
+  };
+  try {
+    await runPreviewChecks(api, res, check);
   } catch (e) {
     check('no exception', false, (e as Error).stack ?? String(e));
   }

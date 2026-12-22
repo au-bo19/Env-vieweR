@@ -9,7 +9,7 @@ import type { ErrorCode } from '../protocol/types.ts';
 import { ERROR_SURFACES, errorText, type ErrorSurface } from '../webview/shared/errorText.ts';
 
 const REPO = path.resolve(import.meta.dirname, '..');
-const CODES: ErrorCode[] = ['TOO_LARGE', 'TOO_SLOW', 'BUSY', 'CANCELLED', 'STALE', 'NOT_FOUND', 'UNSUPPORTED', 'BAD_REQUEST', 'INTERNAL', 'DISCONNECTED'];
+const CODES: ErrorCode[] = ['TOO_LARGE', 'TOO_SLOW', 'BUSY', 'CANCELLED', 'STALE', 'NOT_FOUND', 'UNSUPPORTED', 'BAD_REQUEST', 'QUERY_FAILED', 'INTERNAL', 'DISCONNECTED'];
 
 /** The properties that make a sentence readable here. */
 function assertReadable(surface: ErrorSurface, code: string, message: string, text: string): void {
@@ -108,6 +108,14 @@ describe('error sentences (every code shows a readable message)', () => {
     assert.equal(errorText('children', 'NOT_FOUND', 'No view v3.').text, 'This variable no longer exists.');
     assert.equal(errorText('rows', 'TOO_LARGE', 'The page is too large; ask for fewer rows or columns.').text, 'This part of the table is too large to load.');
     assert.equal(errorText('open', 'UNSUPPORTED', 'Unknown method open_view.').text, "This session's agent can't do that; it may be from another version of Env vieweR.");
+  });
+
+  test('a failed query shows the words of its library, as one sentence', () => {
+    const m = 'The query failed: ColumnNotFoundError: unable to find column "b".';
+    const t = errorText('preview', 'QUERY_FAILED', m);
+    assert.deepEqual([t.text, t.logs], [m, false]);
+    assert.equal(errorText('preview', 'QUERY_FAILED', 'line 1\nline 2').text, 'The query failed.');
+    assert.equal(errorText('preview', 'BUSY').text, 'The session is busy; the preview starts when it finishes.');
   });
 
   test('sort and filter keep their sentences', () => {

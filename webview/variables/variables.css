@@ -202,8 +202,11 @@ button.icon.on { background: var(--vscode-inputOption-activeBackground, var(--vs
   font-size: 14px;
   line-height: 20px;
 }
-.row.viewable .open { visibility: visible; opacity: 0.7; }
-.row.viewable .open:hover { opacity: 1; background: var(--vscode-toolbar-hoverBackground); }
+.row.viewable .open, .row.previewable .open { visibility: visible; opacity: 0.7; }
+.open .eye { display: none; vertical-align: -2px; }
+.row.previewable .open .eye { display: inline; }
+.row.previewable .open .table { display: none; }
+.row.viewable .open:hover, .row.previewable .open:hover { opacity: 1; background: var(--vscode-toolbar-hoverBackground); }
 
 .row.group {
   font-weight: 600;

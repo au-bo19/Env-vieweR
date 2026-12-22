@@ -5,6 +5,7 @@
  */
 import { REAPPLY_REQ, type FromWebview, type StaleReason, type ToWebview } from '../shared/messages.ts';
 import { runBench } from './bench.ts';
+import { COUNT_TITLE, PREVIEW_FAILED, previewSizeText, previewText } from '../shared/previewText.ts';
 import { FilterBar } from './filters.ts';
 import { Grid, type SavedState } from './grid.ts';
 import { Rpc } from './rpc.ts';
@@ -84,6 +85,15 @@ rpc.onProgress = (req, done, total, phase) => {
   }
   grid.ctl?.progress(req, done, total, phase);
 };
+// The banner of a preview. The HTML of the tab has it only for a preview, so it shows before the query is complete.
+const banner = document.getElementById('preview');
+const pvButton = $<HTMLButtonElement>('pv-button');
+let counting = false;
+if (banner) {
+  grid.setPreview();
+  pvButton.title = COUNT_TITLE;
+  pvButton.addEventListener('click', () => rpc.send({ kind: counting ? 'stopCount' : 'countRows' }));
+}
 let filterBar: FilterBar | null = null;
 window.addEventListener('pagehide', () => grid.saveNow());
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') grid.saveNow(); });
@@ -98,6 +108,7 @@ window.addEventListener('message', (ev: MessageEvent<ToWebview>) => {
   switch (m.kind) {
     case 'init':
       grid.init(m);
+      if (banner && m.preview) $('pv-text').textContent = previewText(m.nrows, m.preview.complete);
       if (!filterBar && grid.initialized) {
         filterBar = new FilterBar({
           filterBtn: $<HTMLButtonElement>('tb-filter'),
@@ -112,10 +123,22 @@ window.addEventListener('message', (ev: MessageEvent<ToWebview>) => {
       break;
     case 'initError':
       grid.failInit(m.code, m.message);
+      if (banner) $('pv-text').textContent = PREVIEW_FAILED;
       break;
     case 'session':
       grid.setSession(m.state);
       if (m.state === 'disconnected' && stale !== 'restarted') staleBox.classList.remove('show'); // there is no session to reopen from
+      break;
+    case 'previewSize':
+      if (banner) {
+        const t = previewSizeText(m.size);
+        counting = m.size.state === 'running';
+        $('pv-size').textContent = t.text;
+        $('pv-size').classList.toggle('error', !!t.error);
+        pvButton.textContent = t.button ?? '';
+        pvButton.classList.toggle('show', !!t.button);
+        $('pv-note').textContent = t.note ?? '';
+      }
       break;
     case 'stale':
       showStale(m.reason, !!m.reapply);
@@ -146,12 +169,13 @@ window.addEventListener('message', (ev: MessageEvent<ToWebview>) => {
             case 'confirm': grid.ctl?.question?.retry(); break;
             case 'reapply': reopenBtn.click(); break;
             case 'goToRow': grid.goToRow(a.row); break;
+            case 'previewButton': pvButton.click(); break;
           }
         }
         const selectionPixels = m.selectCell ? grid.probeSelection(m.selectCell.r, m.selectCell.c, m.selectCell.focused) : undefined;
         const inputs = filterBar?.open ? [...document.querySelectorAll<HTMLElement>('#filter-row .fw input')].map((e) => e.getBoundingClientRect().width).filter((w) => w > 0) : [];
         const filterInputMinW = filterBar?.open ? (inputs.length ? Math.round(Math.min(...inputs)) : null) : null;
-        rpc.send({ kind: 'probeResult', probe: m.probe, snapshot: { ...grid.snapshot(), stale, reapply, filterRow: filterBar?.open ?? false, filterInputMinW, ...(selectionPixels ? { selectionPixels } : {}) } });
+        rpc.send({ kind: 'probeResult', probe: m.probe, snapshot: { ...grid.snapshot(), stale, reapply, preview: banner ? { text: $('pv-text').textContent ?? '', size: $('pv-size').textContent ?? '', note: $('pv-note').textContent ?? '', button: pvButton.offsetParent === null ? null : pvButton.textContent } : null, filterRow: filterBar?.open ?? false, filterInputMinW, ...(selectionPixels ? { selectionPixels } : {}) } });
       }
       break;
     case 'bench':

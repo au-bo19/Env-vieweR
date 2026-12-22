@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **Previews of polars `LazyFrame` objects.** Double-click a `LazyFrame` in the Variables pane, or click its eye icon, to run the query for its first 1,000 rows. A colored banner shows that the rows are only a preview. To see all rows, collect the query into a variable and open that variable.
+- The preview tells how many rows the full result has, and approximately how much memory it uses when you collect it. If only the full query can tell this, a button counts the rows.
+
 ## 0.1.2 (preview), 2026-12-22
 
 ### Changed

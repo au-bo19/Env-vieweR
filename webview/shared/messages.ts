@@ -69,9 +69,14 @@ export interface ReapplyMsg { kind: 'reapply'; epoch: number }
 /** "Show Agent Logs", which the grid offers with an error sentence that points to the logs (errorText.ts). */
 export interface ShowLogsMsg { kind: 'showLogs'; epoch: number }
 
+/** The user asked for the size of the full result of a preview: run the full query and count its rows. */
+export interface CountRowsMsg { kind: 'countRows'; epoch: number }
+/** Stop that count. */
+export interface StopCountMsg { kind: 'stopCount'; epoch: number }
+
 export type FromWebview =
   | ReadyMsg | GetPageMsg | CancelMsg | GetCellMsg | CopyMsg | LogMsg | BenchControlMsg | BenchResultMsg | ProbeResultMsg | ReopenMsg
-  | SetSortMsg | SetFilterMsg | GetProfileMsg | ReapplyMsg | ShowLogsMsg;
+  | SetSortMsg | SetFilterMsg | GetProfileMsg | ReapplyMsg | ShowLogsMsg | CountRowsMsg | StopCountMsg;
 
 // ---------------------------------------------------------------------------------------------
 // Extension → webview
@@ -91,7 +96,22 @@ export interface InitMsg {
   capabilities: string[];
   /** The sort and filter of the agent view (after a hide and show, a Reopen or a re-apply). */
   applied: AppliedView;
+  /** The view has only the first rows of a lazy query. `complete`: the query has no more rows. */
+  preview?: { complete: boolean };
 }
+
+/** The size of the full result of a preview (estimate_collect), after init and at each change. */
+export interface PreviewSizeMsg { kind: 'previewSize'; epoch: number; size: PreviewSize }
+export type PreviewSize =
+  /** `full`: the count that the user asked for. `nrows`: the rows until now. */
+  | { state: 'running'; full: boolean; nrows?: number }
+  /** An exact row count, with an estimate of the bytes. */
+  | { state: 'done'; nrows: number; bytes?: number }
+  /** The count stopped early: minimum values. */
+  | { state: 'partial'; nrows: number; bytes?: number }
+  /** Only the full query can tell. */
+  | { state: 'unknown' }
+  | { state: 'failed'; code: ErrorCode; message: string };
 
 /** The content of the agent view, as the relay last saw it with a successful result. */
 export interface AppliedView {
@@ -171,6 +191,8 @@ export type GridAction =
   | { kind: 'confirm' }
   | { kind: 'reapply' }
   | { kind: 'goToRow'; row: number }
+  /** The button of the preview banner (count the rows, or stop the count). */
+  | { kind: 'previewButton' }
   /** For the soak test: select a range and copy it (Ctrl+C). Open the full text of a cell, and close it. */
   | { kind: 'copy'; r0: number; c0: number; r1: number; c1: number }
   | { kind: 'popover'; r: number; c: number }
@@ -197,7 +219,7 @@ export const REAPPLY_REQ = -1;
 
 export type ToWebview =
   | InitMsg | InitErrorMsg | PageMsg | PageErrorMsg | CellMsg | CellErrorMsg | SessionMsg | StaleMsg | BenchMsg | ProbeMsg
-  | ViewChangedMsg | ViewErrorMsg | ProgressMsg | ProfileMsg | ProfileErrorMsg;
+  | ViewChangedMsg | ViewErrorMsg | ProgressMsg | ProfileMsg | ProfileErrorMsg | PreviewSizeMsg;
 
 // ---------------------------------------------------------------------------------------------
 // Benchmark and probe payloads
@@ -250,6 +272,8 @@ export interface GridSnapshot {
   /** The progress text of the running job ("Sorting… 45%"), or null. The last error sentence, or null. */
   jobText?: string | null;
   errorText?: string | null;
+  /** The preview banner: its text, the text about the full result, its button (null when hidden), and the note about the cost of the button. Null for a normal table. */
+  preview?: { text: string; size: string; note: string; button: string | null } | null;
   /** The filter row is open. */
   filterRow?: boolean;
   /** The original row numbers (row_ids + 1, as shown) of the first visible rows, when they are loaded. */

@@ -12,6 +12,7 @@ import type { Logger } from '../log.ts';
 import type { Session, SessionRegistry } from '../sessions/registry.ts';
 import { Emitter } from '../util/emitter.ts';
 import type { FromWebview, GridAction, GridSnapshot, ToWebview } from '../../webview/shared/messages.ts';
+import { PREVIEW_RUNNING, PREVIEW_TITLE } from '../../webview/shared/previewText.ts';
 import { PageRelay, type Outgoing } from './pageRelay.ts';
 
 export class TablePanel {
@@ -37,17 +38,20 @@ export class TablePanel {
     this.session = session;
     this.variable = variable;
     const media = vscode.Uri.joinPath(extensionUri, 'dist', 'webview');
-    this.panel = vscode.window.createWebviewPanel('varpane.table', variable.name, { viewColumn: vscode.ViewColumn.Active, preserveFocus: false }, {
+    const preview = !variable.viewable && !!variable.previewable;
+    const title = preview ? `${variable.name} (preview)` : variable.name;
+    this.panel = vscode.window.createWebviewPanel('varpane.table', title, { viewColumn: vscode.ViewColumn.Active, preserveFocus: false }, {
       enableScripts: true,
       localResourceRoots: [media],
       retainContextWhenHidden: false,
     });
-    this.panel.webview.html = html(this.panel.webview, media, variable.name);
+    this.panel.webview.html = html(this.panel.webview, media, title, preview);
     const webview = this.panel.webview;
     this.relay = new PageRelay({
       conn: session.conn,
       path: variable.path,
-      title: variable.name,
+      title,
+      preview,
       sessionLabel: session.label,
       session: session.state,
       post: (m: ToWebview) => void webview.postMessage(m),
@@ -66,7 +70,7 @@ export class TablePanel {
       }
     };
     this.relay.onReload = () => {
-      if (!this.disposed) this.panel.webview.html = html(this.panel.webview, media, variable.name);
+      if (!this.disposed) this.panel.webview.html = html(this.panel.webview, media, title, preview);
     };
     this.subs.push(
       webview.onDidReceiveMessage((m: FromWebview) => this.relay.handle(m)),
@@ -124,7 +128,7 @@ export class TablePanel {
   }
 }
 
-function html(webview: vscode.Webview, media: vscode.Uri, title: string): string {
+function html(webview: vscode.Webview, media: vscode.Uri, title: string, preview: boolean): string {
   const nonce = randomBytes(16).toString('base64');
   const js = webview.asWebviewUri(vscode.Uri.joinPath(media, 'grid.js'));
   const css = webview.asWebviewUri(vscode.Uri.joinPath(media, 'grid.css'));
@@ -146,7 +150,8 @@ function html(webview: vscode.Webview, media: vscode.Uri, title: string): string
 <title>${esc(title)}</title>
 </head>
 <body>
-<div id="root">
+<div id="root">${preview ? `
+  <div id="preview" role="note" title="${esc(PREVIEW_TITLE)}"><span id="pv-text">${esc(PREVIEW_RUNNING)}</span><span id="pv-size" role="status"></span><button id="pv-button"></button><span id="pv-note"></span></div>` : ''}
   <div id="toolbar" role="toolbar" aria-label="Table tools">
     <button id="tb-filter" class="tb-btn" title="Show the filter row (Ctrl+Shift+F)" aria-pressed="false">Filter</button>
     <span class="tb-search"><input id="search" type="text" placeholder="Search" aria-label="Search all columns" title="Search all columns (Ctrl+F)" spellcheck="false" autocomplete="off"><button id="search-case" class="tb-btn" title="Match case" aria-pressed="false">Aa</button></span>
@@ -213,8 +218,8 @@ export class TableViews {
     for (const s of this.registry.all()) {
       if (s.state === 'disconnected') continue;
       for (const v of s.vars.values()) {
-        if (!v.viewable) continue;
-        items.push({ label: v.name, description: v.summary, detail: `${s.label}${s.state === 'busy' ? ' (busy)' : ''}`, session: s, v });
+        if (!v.viewable && !v.previewable) continue;
+        items.push({ label: v.name, description: v.viewable ? v.summary : `${v.type_name} · preview the first rows (runs the query)`, detail: `${s.label}${s.state === 'busy' ? ' (busy)' : ''}`, session: s, v });
       }
     }
     if (items.length === 0) {

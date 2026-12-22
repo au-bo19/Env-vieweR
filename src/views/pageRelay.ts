@@ -10,13 +10,16 @@
  * It sends set_sort, set_filter and column_profile to the agent, and the progress events of the agent back
  * to the webview. It keeps the sort and the filter of the agent view (`applied`) and their times. Thus
  * it can apply them again after the data changes, after a Reopen and after a restart.
+ *
+ * A preview of a lazy query (`preview`) runs the query of the user. Thus it never opens again without the user, and a
+ * closed tab cancels it. After it opens, the relay asks for the size of the full result (estimate_collect).
  */
 import type { ColumnInfo, ErrorCode, ErrorDetail, Filter, OpenViewResult, ParamsOf, Path, SortKey, ViewChangeResult } from '../../protocol/types.ts';
 import { RequestError, type AgentConnection } from '../ipc/connection.ts';
 import type { Logger } from '../log.ts';
 import {
   MAX_CELL_FETCH_BYTES, REAPPLY_REQ,
-  type AppliedView, type FromWebview, type GridSessionState, type InitMsg, type SearchSpec, type StaleReason, type ToWebview,
+  type AppliedView, type FromWebview, type GridSessionState, type InitMsg, type PreviewSize, type SearchSpec, type StaleReason, type ToWebview,
 } from '../../webview/shared/messages.ts';
 import { closeView } from './closeViews.ts';
 
@@ -35,6 +38,8 @@ export interface RelayOptions {
   title: string;
   sessionLabel: string;
   session: GridSessionState;
+  /** Open a preview of a lazy query. */
+  preview?: boolean;
   /** Sends a message to the webview. */
   post(msg: ToWebview): void;
   /** Writes text to the clipboard. */
@@ -117,6 +122,11 @@ export class PageRelay {
   private reopening: Promise<void> | undefined;
   private eventSub: { dispose(): void } | undefined;
   private disposed = false;
+  /** The size of the full result of a preview, and its running request. */
+  private size: PreviewSize | undefined;
+  private sizing: { ac: AbortController; id: number } | undefined;
+  /** The open_view request of a preview that runs now. */
+  private openingId: { conn: AgentConnection; id: number } | undefined;
   private readonly o: RelayOptions;
   private readonly log: Logger;
   /** Benchmark and test hooks for the messages that the relay does not handle. */
@@ -144,6 +154,10 @@ export class PageRelay {
     if (this.o.conn.isClosed) return;
     this.eventSub = this.o.conn.onEvent((e) => {
       if (e.method !== 'progress') return;
+      if (this.sizing && this.sizing.id === e.params.id && this.size?.state === 'running') {
+        if (e.params.done > 0) this.setSize({ ...this.size, nrows: e.params.done });
+        return;
+      }
       const job = this.jobs.get(e.params.id);
       if (!job) return;
       if (e.params.phase === 'first_screen') job.firstScreen = true;
@@ -184,7 +198,9 @@ export class PageRelay {
     let saidBusy = false;
     for (;;) {
       try {
-        const { result } = await conn.request('open_view', { path: this.o.path });
+        const { result } = await (this.o.preview
+          ? conn.request('open_view', { path: this.o.path, preview: true }, { onId: (id) => { this.openingId = { conn, id }; } })
+          : conn.request('open_view', { path: this.o.path }));
         if (unwanted()) {
           closeView(conn, result.view_id, this.log);
           throw new RequestError('open_view', { code: 'CANCELLED', message: 'Cancelled.' });
@@ -207,6 +223,46 @@ export class PageRelay {
     }
   }
 
+  /** Tells the agent that nobody needs the preview that it makes. openView gets the reply, and closes a view that came. */
+  private cancelOpening(): void {
+    const o = this.openingId;
+    this.openingId = undefined;
+    if (o && !this.view) o.conn.request('cancel', { id: o.id }).catch(() => { /* the session is gone */ });
+  }
+
+  private setSize(size: PreviewSize): void {
+    this.size = size;
+    this.send({ kind: 'previewSize', size });
+  }
+
+  /** Asks for the size of the full result of a preview. `full`: the user agreed to run the full query. */
+  private estimate(full: boolean): void {
+    const v = this.view;
+    if (!this.o.preview || !v?.preview || v.preview.complete) return;
+    this.stopEstimate();
+    const run = { ac: new AbortController(), id: 0 };
+    this.sizing = run;
+    this.setSize({ state: 'running', full });
+    this.o.conn.request('estimate_collect', full ? { view_id: v.view_id, full } : { view_id: v.view_id }, { signal: run.ac.signal, onId: (id) => { run.id = id; } }).then(({ result: r }) => {
+      if (this.sizing !== run) return;
+      this.sizing = undefined;
+      const size = { nrows: r.nrows ?? 0, ...(r.bytes === undefined ? {} : { bytes: r.bytes }) };
+      this.setSize(r.complete ? { state: 'done', ...size } : r.nrows ? { state: 'partial', ...size } : { state: 'unknown' });
+    }, (e: unknown) => {
+      if (this.sizing !== run) return;
+      this.sizing = undefined;
+      const { code, message } = this.failed('estimate_collect', e);
+      // The user did not ask for the quick estimate, so its failure is not an error for the user.
+      this.setSize(full ? { state: 'failed', code, message } : { state: 'unknown' });
+    });
+  }
+
+  private stopEstimate(): void {
+    const run = this.sizing;
+    this.sizing = undefined;
+    run?.ac.abort();
+  }
+
   /**
    * An agent error for the webview. For a defect in Env vieweR (INTERNAL, or a BAD_REQUEST that is not about a
    * regular expression), the webview shows a general sentence (webview/shared/errorText.ts). Thus the details go to the log.
@@ -225,6 +281,9 @@ export class PageRelay {
       this.view = result;
       this.applied = emptyApplied(result.view_version, result.nrows);
       this.log.info(`table ${this.o.title}: opened view ${result.view_id}, ${result.nrows} × ${result.ncols}`);
+      if (this.epoch !== null) this.sendInit();
+      this.estimate(false);
+      return;
     } catch (e) {
       if (this.disposed || this.openings > 1) return; // the tab closed, or a Reopen opens the view now
       this.openError = this.failed('open_view', e);
@@ -252,7 +311,9 @@ export class PageRelay {
         capabilities: this.o.conn.hello?.capabilities ?? [],
         applied: this.applied,
       };
+      if (this.view.preview) init.preview = this.view.preview;
       this.send(init);
+      if (this.size) this.send({ kind: 'previewSize', size: this.size });
       if (this.stale) this.send(this.staleMsg(this.stale));
     } else if (this.openError) {
       this.send({ kind: 'initError', ...this.openError });
@@ -287,7 +348,7 @@ export class PageRelay {
     if (this.stale && this.stale !== 'data_changed' && reason === 'data_changed') return;
     this.stale = reason;
     this.log.info(`table ${this.o.title}: view ${this.view?.view_id} is stale (${reason})`);
-    if ((reason === 'data_changed' || reason === 'shape_changed') && hasSortOrFilter(this.applied)
+    if (!this.o.preview && (reason === 'data_changed' || reason === 'shape_changed') && hasSortOrFilter(this.applied)
       && this.timing.sortMs + this.timing.filterMs < AUTO_REAPPLY_MS && !this.reopening) {
       this.stats.autoReapplies++;
       void this.reopen();
@@ -311,6 +372,9 @@ export class PageRelay {
 
   private async doReopen(): Promise<void> {
     this.abortAll();
+    this.stopEstimate();
+    this.cancelOpening();
+    this.size = undefined;
     const old = this.view;
     const want = { keys: this.applied.keys, filters: this.applied.filters, search: this.applied.search };
     const oldConn = this.o.conn;
@@ -361,7 +425,9 @@ export class PageRelay {
     } finally {
       if (this.inflight.get(REAPPLY_REQ) === ac) this.inflight.delete(REAPPLY_REQ);
     }
-    if (!this.disposed) this.reload();
+    if (this.disposed) return;
+    this.reload();
+    this.estimate(false);
   }
 
   /** Loads the document again. It then gets a new init. */
@@ -439,6 +505,16 @@ export class PageRelay {
       case 'showLogs':
         this.o.showLogs?.();
         return;
+      case 'countRows':
+        if (!this.reopening) this.estimate(true);
+        return;
+      case 'stopCount': {
+        const nrows = this.size?.state === 'running' ? this.size.nrows : undefined;
+        if (!this.sizing) return;
+        this.stopEstimate();
+        this.setSize(nrows ? { state: 'partial', nrows } : { state: 'unknown' });
+        return;
+      }
       case 'reopen':
       case 'reapply':
         this.beforeReopen?.();
@@ -635,6 +711,8 @@ export class PageRelay {
   dispose(): void {
     if (this.disposed) return;
     this.abortAll();
+    this.stopEstimate();
+    this.cancelOpening();
     this.disposed = true;
     for (const wake of this.idleWaiters.splice(0)) wake();
     this.eventSub?.dispose();

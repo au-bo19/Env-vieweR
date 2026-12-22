@@ -10,11 +10,11 @@ import { sleep, spawnMock, startServer, testLogger, until, type SpawnedAgent, ty
 
 const EPOCH = 4242;
 
-function makeRelay(conn: AgentConnection, name = 'big') {
+function makeRelay(conn: AgentConnection, name = 'big', preview = false) {
   const out: ToWebview[] = [];
   const copied: string[] = [];
   const relay = new PageRelay({
-    conn, path: [{ name }], title: name, sessionLabel: 'Mock', session: 'idle',
+    conn, path: [{ name }], title: name, sessionLabel: 'Mock', session: 'idle', preview,
     post: (m) => out.push(m), copy: (t) => copied.push(t), logger: testLogger,
   });
   const send = (m: Unstamped, epoch = EPOCH) => relay.handle({ ...m, epoch } as FromWebview);
@@ -405,6 +405,117 @@ describe('page relay', () => {
     r.relay.setStale('data_changed');
     assert.deepEqual(r.find('stale'), { kind: 'stale', epoch: EPOCH, reason: 'data_changed' });
     assert.equal(r.relay.stats.autoReapplies, 0);
+    r.relay.dispose();
+  });
+});
+
+describe('previews of lazy queries', () => {
+  let srv: TestServer;
+  let agent: SpawnedAgent;
+  let conn: AgentConnection;
+  const sizes = (r: ReturnType<typeof makeRelay>) => r.out.filter((m) => m.kind === 'previewSize').map((m) => m.size);
+  const delay = async (ms: number) => {
+    agent.control(`querydelay ${ms}`);
+    await sleep(50);
+  };
+
+  before(async () => {
+    srv = await startServer();
+    agent = spawnMock(srv);
+    conn = await srv.nextSession();
+    await agent.waitFor('welcome');
+  });
+  after(async () => {
+    agent.kill();
+    await srv.close();
+  });
+
+  test('the first rows, marked as a preview, then the size of the full result; a shown tab gets both again', async () => {
+    const r = makeRelay(conn, 'lz', true);
+    r.send({ kind: 'ready' });
+    await until(() => sizes(r).at(-1)?.state === 'done', 5000, 'size');
+    const init = r.find('init')!;
+    assert.deepEqual([init.nrows, init.preview], [1000, { complete: false }]);
+    assert.ok(r.out.findIndex((m) => m.kind === 'init') < r.out.findIndex((m) => m.kind === 'previewSize'));
+    assert.deepEqual(sizes(r).at(-1), { state: 'done', nrows: 12_004_701, bytes: 12_004_701 * 64 });
+    r.out.length = 0;
+    r.send({ kind: 'ready' }, EPOCH + 1);
+    assert.deepEqual([r.find('init')?.preview, sizes(r).map((s) => s.state)], [{ complete: false }, ['done']]);
+    r.relay.dispose();
+  });
+
+  test('a normal table has no preview messages', async () => {
+    const r = makeRelay(conn, 'small');
+    r.send({ kind: 'ready' });
+    await r.relay.opened;
+    r.send({ kind: 'countRows' });
+    await sleep(100);
+    assert.deepEqual([r.find('init')?.preview, sizes(r)], [undefined, []]);
+    r.relay.dispose();
+  });
+
+  test('a query that must run fully waits for the user; the count shows progress, stops, and completes', async () => {
+    const r = makeRelay(conn, 'lz_slow', true);
+    r.send({ kind: 'ready' });
+    await until(() => sizes(r).at(-1)?.state === 'unknown', 5000, 'unknown size');
+    await delay(1500);
+    r.send({ kind: 'countRows' });
+    await until(() => { const s = sizes(r).at(-1)!; return s.state === 'running' && !!s.nrows; }, 5000, 'progress');
+    r.send({ kind: 'stopCount' });
+    const s = sizes(r).at(-1)!;
+    assert.ok(s.state === 'partial' && s.nrows > 0 && s.nrows < 5_000_000);
+    await delay(0);
+    assert.equal(sizes(r).at(-1), s, 'no message after the stop');
+    r.send({ kind: 'countRows' });
+    await until(() => sizes(r).at(-1)?.state === 'done', 5000, 'count');
+    agent.control('fail QUERY_FAILED estimate_collect');
+    await sleep(50);
+    r.send({ kind: 'countRows' });
+    await until(() => sizes(r).at(-1)?.state === 'failed', 5000, 'failure');
+    r.relay.dispose();
+  });
+
+  test('a closed tab cancels the running query, and no view stays', async () => {
+    await delay(20_000);
+    const errors: string[] = [];
+    const Conn = conn.constructor as typeof AgentConnection;
+    Conn.observer = { replyError: (_c, method, code) => errors.push(`${method} ${code}`), protocolError: () => {} };
+    const r = makeRelay(conn, 'lz', true);
+    r.send({ kind: 'ready' });
+    await sleep(700); // longer than the busy limit: the progress shows that the session is alive
+    assert.equal(r.relay.sessionState, 'idle');
+    r.relay.dispose();
+    await until(() => errors.length > 0, 5000, 'the cancelled reply');
+    Conn.observer = undefined;
+    assert.deepEqual(errors, ['open_view CANCELLED']);
+    assert.equal(conn.pendingCount, 0);
+    await delay(0);
+  });
+
+  test('a data change never runs the query again without the user', async () => {
+    const r = makeRelay(conn, 'lz', true);
+    r.send({ kind: 'ready' });
+    await until(() => sizes(r).at(-1)?.state === 'done', 5000, 'size');
+    r.send({ kind: 'setSort', req: 1, keys: [{ col: 0, desc: true, nulls_last: true }] });
+    await until(() => !!r.find('viewChanged', 1), 5000, 'sort');
+    r.relay.setStale('data_changed');
+    await sleep(100);
+    assert.equal(r.relay.stats.autoReapplies, 0);
+    assert.deepEqual(r.find('stale'), { kind: 'stale', epoch: EPOCH, reason: 'data_changed', reapply: true });
+    r.send({ kind: 'reapply' });
+    await until(() => r.out.filter((m) => m.kind === 'init').length === 2, 5000, 'the preview runs again');
+    assert.equal(r.relay.applied.keys.length, 1);
+    await until(() => sizes(r).at(-1)?.state === 'done', 5000, 'size again');
+    r.relay.dispose();
+  });
+
+  test('a failed query shows its message', async () => {
+    agent.control('fail QUERY_FAILED open_view');
+    await sleep(50);
+    const r = makeRelay(conn, 'lz', true);
+    r.send({ kind: 'ready' });
+    await until(() => !!r.find('initError'), 5000, 'error');
+    assert.equal(r.find('initError')!.code, 'QUERY_FAILED');
     r.relay.dispose();
   });
 });

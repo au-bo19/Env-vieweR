@@ -73,6 +73,10 @@ PAGE_MAX_ROWS = 10000         # get_page row_count
 PAGE_MAX_BYTES = 32 * 1024 * 1024  # the estimated page size. Above it, TOO_LARGE
 GET_CELL_MAX_BYTES = 1024 * 1024   # the limit for max_bytes of get_cell
 
+# ---- rule 4: lazy queries run only for a preview that the user asked for -----------------------
+PREVIEW_ROWS = 1000           # the rows of a preview
+ESTIMATE_LIMIT_S = 2.0        # the time limit of the size estimate that comes with each preview
+
 # ---- rule 9: disconnects -----------------------------------------------------------------------
 RECONNECT_DELAYS_S = (0.25, 0.5, 1.0, 2.0, 4.0, 8.0, 15.0, 30.0)  # then every 30 s
 HANDSHAKE_TIMEOUT_S = 5.0     # no welcome within this time: close and try again later

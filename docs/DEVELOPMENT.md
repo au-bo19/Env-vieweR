@@ -54,6 +54,7 @@ If an environment is not there, the tests that need it do not run.
 | Command | What it does |
 | --- | --- |
 | `npm run integration` | The main checks: the mock agent, Python and Julia sessions, the grid, sorts and filters |
+| `npm run integration -- --suite preview` | The previews of lazy queries, with a real polars session (some seconds) |
 | `npm run integration -- --suite nb` | Notebooks and the Interactive Window, through copies of the installed Jupyter and Python extensions. The window takes the focus for the Jupyter access dialog |
 | `npm run integration -- --suite soak --minutes N` | The soak test: all kinds of sessions at the same time, with random actions. `--seed N` repeats a run |
 | `npm run integration -- --vsix <file>` | The main checks on an installed VSIX (`npm run package -- --test` makes it) |

@@ -92,7 +92,8 @@ function validParams(r: Rng, method: string, views: ViewInfo[], inflight: number
     case 'list_variables': return r.chance(0.5) ? {} : { since_generation: r.int(50) };
     case 'get_children': return { path, offset: r.size(200), limit: r.size(100) };
     case 'get_value_preview': return { path, max_chars: r.range(1, 5000) };
-    case 'open_view': return { path: r.chance(0.8) ? r.pick([[{ name: 'sf' }], [{ name: 'small' }]]) : path };
+    case 'open_view': return { path: r.chance(0.8) ? r.pick([[{ name: 'sf' }], [{ name: 'small' }]]) : path, ...(r.chance(0.1) ? { preview: r.chance(0.8) } : {}) };
+    case 'estimate_collect': return { view_id: any.id, ...(r.chance(0.5) ? { full: r.chance(0.5) } : {}) };
     case 'estimate_size': return { path };
     case 'get_page': {
       const cols = Array.from({ length: r.range(1, Math.min(6, any.ncols)) }, () => r.int(any.ncols));
@@ -135,8 +136,8 @@ function breakParams(r: Rng, p: Record<string, unknown>): unknown {
 }
 
 const METHODS = ['list_variables', 'get_children', 'get_value_preview', 'open_view', 'estimate_size', 'get_page', 'get_cell', 'set_sort', 'set_filter',
-  'column_profile', 'close_view', 'cancel'];
-const JOB_METHODS = new Set(['set_sort', 'set_filter', 'column_profile', 'estimate_size']);
+  'column_profile', 'estimate_collect', 'close_view', 'cancel'];
+const JOB_METHODS = new Set(['set_sort', 'set_filter', 'column_profile', 'estimate_size', 'estimate_collect']);
 
 type Raw = { write(header: object): void };
 

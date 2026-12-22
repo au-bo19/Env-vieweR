@@ -29,6 +29,7 @@ from . import config, log
 from .classify import type_info
 from .deferred import DEFERRED
 from .engine.cost import Confirmations
+from .engine.lazy import previewable
 from .engine.viewjobs import ViewState
 from .errors import ProtoError, bad_request, brief
 from .page import PageWriter, cut_utf8, encode_text
@@ -41,7 +42,7 @@ STALE_TEXT = {"removed": "The variable was removed.", "replaced": "The table was
 
 class View:
     __slots__ = ("id", "path", "derived", "ref", "source", "fp", "stale", "notified", "checked_gen",
-                 "lock", "last_version", "state", "job", "conf", "profiles", "converted")
+                 "lock", "last_version", "state", "job", "conf", "profiles", "converted", "origin", "complete", "estimate")
 
     def __init__(self, vid: str, path: list, obj: Any, source: Any, derived: bool) -> None:
         self.id = vid
@@ -72,6 +73,11 @@ class View:
         self.stale: Optional[str] = None      # "removed" | "replaced" | "shape_changed" while requests fail
         self.notified: Optional[str] = None   # the last reason sent in view_stale
         self.checked_gen = -1
+        # Only for a preview of a lazy query: the lazy object (a weak reference), whether the preview has all rows
+        # of the query, and the running size estimate (engine/lazy.py). `ref` then gives the small collected table.
+        self.origin: Optional[Callable[[], Any]] = None
+        self.complete = False
+        self.estimate: Any = None
 
     def new_version(self) -> int:
         """The next view_version (with the lock held). Versions are never used again and never go down."""
@@ -101,17 +107,36 @@ class Views:
 
     def clear(self) -> None:
         for v in self.views.values():
-            if v.job is not None:
-                v.job.cancel("The connection closed.")
+            for job in (v.job, v.estimate):
+                if job is not None:
+                    job.cancel("The connection closed.")
         self.views.clear()
 
     def open(self, path: list, obj: Any, adapter: Any, derived: bool) -> Dict[str, Any]:
+        return self._result(self._add(path, obj, adapter, derived))
+
+    def open_preview(self, path: list, lazy: Any, df: Any) -> Dict[str, Any]:
+        """A view of the first rows of a lazy query. Only the view holds the collected table `df`."""
+        v = self._add(path, df, type_info(type(df)).adapter, False)
+        v.ref = lambda: df
+        try:
+            v.origin = weakref.ref(lazy)
+        except TypeError:
+            v.origin = lambda: lazy
+        v.complete = v.source.nrows < config.PREVIEW_ROWS
+        return {**self._result(v), "preview": {"complete": v.complete}}
+
+    def _add(self, path: list, obj: Any, adapter: Any, derived: bool) -> View:
         source = adapter.open(obj)
         vid = f"v{self._next}"
         self._next += 1
         v = View(vid, path, obj, source, derived)
         self.views[vid] = v
-        return {"view_id": vid, "view_version": v.state.version, "nrows": source.nrows, "ncols": len(source.columns), "columns": source.columns}
+        return v
+
+    def _result(self, v: View) -> Dict[str, Any]:
+        source = v.source
+        return {"view_id": v.id, "view_version": v.state.version, "nrows": source.nrows, "ncols": len(source.columns), "columns": source.columns}
 
     def get(self, p: Dict[str, Any]) -> View:
         vid = p.get("view_id")
@@ -124,8 +149,9 @@ class Views:
 
     def close(self, p: Dict[str, Any]) -> None:
         v = self.get(p)
-        if v.job is not None:
-            v.job.cancel("The view was closed.")
+        for job in (v.job, v.estimate):
+            if job is not None:
+                job.cancel("The view was closed.")
         del self.views[v.id]
 
     # ---- staleness ---------------------------------------------------------------------------
@@ -137,7 +163,9 @@ class Views:
         v.checked_gen = generation
         obj = v.ref()
         reason: Optional[str] = None
-        if v.derived:
+        if v.origin is not None:
+            reason = self._check_origin(v, resolve)
+        elif v.derived:
             # Derived values are new objects at each lookup: compare the object that the path gives now.
             try:
                 cur = resolve(v.path)
@@ -171,6 +199,27 @@ class Views:
                 v.notified = reason
             return reason
         return None
+
+    def _check_origin(self, v: View, resolve: Callable[[list], Any]) -> Optional[str]:
+        """The reason for a preview: its path gives a different object now. The rows stay available: the view holds them."""
+        origin = v.origin()
+        try:
+            cur = resolve(v.path)
+        except ProtoError as e:
+            if e.code != "NOT_FOUND":
+                return None
+            cur = None
+        except BaseException:
+            cur = None
+        if cur is not None and cur is origin:
+            return None
+        if origin is not None and len(v.path) > 1 and "entry" in v.path[-1]:
+            try:
+                if holds(resolve(v.path[:-1]), origin):  # only its position changed
+                    return None
+            except BaseException:
+                pass
+        return "data_changed" if cur is not None and previewable(type_info(type(cur))) else "removed"
 
     def _check_entry(self, v: View, obj: Any, resolve: Callable[[list], Any]) -> Optional[str]:
         """The reason for a table in a container."""

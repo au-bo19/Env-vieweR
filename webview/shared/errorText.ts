@@ -6,6 +6,7 @@
  * message is the content, and only when it is a sentence:
  * - UNSUPPORTED ("A dict cannot be shown as a table.", "This column can't be sorted: x holds mixed values.");
  * - BAD_REQUEST for a regular expression ("Invalid regular expression: missing )");
+ * - QUERY_FAILED ("The query failed: ColumnNotFoundError: unable to find column \"b\".");
  * - TOO_SLOW in the pane ("That entry is too far into the collection to reach quickly.").
  * INTERNAL, and all other BAD_REQUEST errors, are defects in Env vieweR: the sentence gives the exception type at
  * most, and points to the logs (`logs: true`. The surfaces offer Show Agent Logs).
@@ -17,6 +18,7 @@ import type { ErrorCode, ErrorDetail } from '../../protocol/types.ts';
 /** The location where the error shows. */
 export type ErrorSurface =
   | 'open' // the first screen of the table tab (open_view)
+  | 'preview' // the same for a preview of a lazy query, and the count of its rows (estimate_collect)
   | 'rows' // pages of the grid
   | 'cell' // the cell popover (get_cell)
   | 'copy' // Copy (pages read for the clipboard)
@@ -24,7 +26,7 @@ export type ErrorSurface =
   | 'profile' // the summary of a filter widget (column_profile)
   | 'children'; // the Variables pane, when the user expands a node (get_children)
 
-export const ERROR_SURFACES: readonly ErrorSurface[] = ['open', 'rows', 'cell', 'copy', 'sort', 'filter', 'search', 'profile', 'children'];
+export const ERROR_SURFACES: readonly ErrorSurface[] = ['open', 'preview', 'rows', 'cell', 'copy', 'sort', 'filter', 'search', 'profile', 'children'];
 
 export interface ErrorText {
   /** One plain sentence (two at most) that ends with a period or a question mark. */
@@ -37,6 +39,7 @@ export interface ErrorText {
 
 const PREFIX: Record<ErrorSurface, string> = {
   open: 'Could not open the table',
+  preview: 'Could not run the query',
   rows: 'Could not load rows',
   cell: 'Could not show the cell',
   copy: 'Copy failed',
@@ -92,6 +95,7 @@ const BY_CODE: Record<ErrorCode, (s: ErrorSurface, message: string, detail: Erro
       case 'cell': return say('This cell is too large to show.');
       case 'copy': return say('The selection is too large to copy.');
       case 'open': return say('The table is too large to open.');
+      case 'preview': return say('The query ran out of memory.');
       default: return say(`${PREFIX[s]}: not enough memory.`);
     }
   },
@@ -104,13 +108,14 @@ const BY_CODE: Record<ErrorCode, (s: ErrorSurface, message: string, detail: Erro
   BUSY: (s) => {
     switch (s) {
       case 'open': return say('The session is busy; the table opens when it finishes.');
+      case 'preview': return say('The session is busy; the preview starts when it finishes.');
       case 'children': return say('The session is busy; expand again when it finishes.');
       default: return say('The session is busy; try again when it finishes.');
     }
   },
   CANCELLED: () => ({ text: 'Cancelled.', logs: false, silent: true }),
   STALE: (s) => say(tableSurface(s) ? 'The table changed; reopen it.' : 'This value changed while it was read; expand it again.'),
-  NOT_FOUND: (s) => say(s === 'open' || s === 'children' ? 'This variable no longer exists.' : 'The table was closed in the session; reopen it.'),
+  NOT_FOUND: (s) => say(s === 'open' || s === 'preview' || s === 'children' ? 'This variable no longer exists.' : 'The table was closed in the session; reopen it.'),
   UNSUPPORTED: (s, m) => {
     if (/^Unknown method/.test(m)) return say("This session's agent can't do that; it may be from another version of Env vieweR.");
     if (s === 'profile') return say('No summary for this column.');
@@ -123,6 +128,8 @@ const BY_CODE: Record<ErrorCode, (s: ErrorSurface, message: string, detail: Erro
   // The words of the engine for a pattern that it refused. They often have no period at the end ("missing )").
   BAD_REQUEST: (s, m) => (m.startsWith('Invalid regular expression') && !m.includes('\n') && m.length <= 200
     ? say(/[.?!]$/.test(m) ? m : `${m}.`) : bug(s, m)),
+  // The words of the library about the query of the user: this message is the content.
+  QUERY_FAILED: (_s, m) => say(sentence(m) ? m : 'The query failed.'),
   INTERNAL: (s, m) => bug(s, m),
   DISCONNECTED: () => say('The session is disconnected.'),
 };

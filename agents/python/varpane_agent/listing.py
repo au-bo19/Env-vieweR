@@ -8,6 +8,7 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 from . import config
 from .classify import (CONTAINER_BASES, FUNCTION_BASES, SCALAR_BASES, STRING_BASES, TypeInfo,
                        instance_dict, safe_len, slot_names, type_info)
+from .engine.lazy import previewable
 from .summary import summarize
 
 _EXACT_SIZEOF = {int, float, complex, bool, str, bytes, bytearray, list, tuple, dict, set, frozenset, type(None)}
@@ -64,6 +65,8 @@ def var_info(name: str, path: List[Dict[str, Any]], obj: Any) -> Dict[str, Any]:
                 v["size_is_lower_bound"] = True
         v["has_children"] = has_children(obj, ti, n)
         v["viewable"] = False
+        if ti.lazy and previewable(ti):
+            v["previewable"] = True
     except BaseException:
         v.setdefault("kind", "other")
         v["summary"] = f"<{ti.type_name}>"
@@ -83,7 +86,8 @@ def has_children(obj: Any, ti: TypeInfo, n: Optional[int] = None) -> bool:
 
 def _key(v: Dict[str, Any]) -> Tuple[Any, ...]:
     return (v["type_name"], v["kind"], v["summary"], tuple(v.get("shape") or ()), v.get("size_bytes"),
-            v.get("size_is_lower_bound", False), v["has_children"], v["viewable"])
+            v.get("size_is_lower_bound", False), v["has_children"], v["viewable"],
+            v.get("previewable", False))
 
 
 class Listing:

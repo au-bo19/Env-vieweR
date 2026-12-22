@@ -17,7 +17,7 @@ Env vieweR operates like the Environment pane of RStudio. When you work in a Pyt
 | IJulia notebooks | Julia | Automatically, after you give access one time. IJulia must be installed |
 | A session that started before Env vieweR | Python or Julia | With **Env vieweR: Attach to Session…** |
 
-The table viewer opens these types: pandas, polars and pyarrow tables, numpy arrays, and all tables that the Julia package Tables.jl can read. These include DataFrames.
+The table viewer opens these types: pandas, polars and pyarrow tables, numpy arrays, and all tables that the Julia package Tables.jl can read. These include DataFrames. For a polars `LazyFrame`, it shows a preview of the first rows (refer to [Lazy queries](#lazy-queries)).
 
 Env vieweR does not change your data. It does not import a library that your session did not load itself.
 
@@ -61,6 +61,7 @@ For a session that is not in the list, use **Copy attach code…**. This command
 - **Search.** Type in the search box to find a name in all sessions. Press Enter to show the session and select the variable.
 - **Expand.** You can expand lists, dicts, tuples, structs and named tuples. The pane shows 100 child items at a time. The expanded items also update after each command.
 - **Open a table.** Double-click the table, or click the table icon on its row. **Open Table…** at the top of the pane shows all tables in all sessions.
+- **Preview a lazy query.** Double-click a polars `LazyFrame`, or click the eye icon on its row. This runs the query (refer to [Lazy queries](#lazy-queries)).
 
 The pane gets variable lists only while it is visible. When the pane is hidden, your sessions do no work for it.
 
@@ -85,6 +86,40 @@ The viewer reads only the rows on the screen. Thus, a large table opens as quick
 - **"Sort anyway?"** If the estimated time of a sort or filter is more than 30 seconds, the viewer asks you before it starts (`envViewer.slowOperationSeconds`).
 - **Your session continues to respond.** Sorts and filters run on background threads, on a snapshot of the data. If you run code during a sort, the table waits. The sort does not delay your command.
 - **When the data changes.** If you assign a new value to the variable, the tab shows **Data changed** and a **Reopen** button. If it is fast to apply the sort and filter again, a sorted or filtered view does this automatically. If it is not fast, the view shows a **Reapply** button.
+
+## Lazy queries
+
+A lazy object, for example a polars `LazyFrame`, is a query that did not run yet. It has no rows. The pane shows it as "not evaluated", and Env vieweR never runs it without you.
+
+**Preview.** Double-click a `LazyFrame`, or click the eye icon on its row. Env vieweR runs the query for its first 1,000 rows and shows them in a tab.
+
+- The tab has the word **(preview)** in its title and a colored banner above the table: "Only showing a preview of this lazy object (first 1,000 rows)."
+- Sort, filter and search use only the rows of the preview. For example, the largest value in a preview is not always the largest value of the query.
+- If the query returns fewer than 1,000 rows, the banner shows "all 42 rows", for example.
+- If you change the variable, the tab shows **Data changed**. The query runs again only when you click **Reopen** or **Reapply**.
+
+**See all rows.** The viewer does not show the full result of a lazy query. Collect the query into a variable, then open that variable:
+
+```python
+df = lf.collect()
+```
+
+**The size of the full result.** The banner also shows approximately how much memory the full result uses when you collect it, and how many rows it has:
+
+| The banner shows | Meaning |
+| --- | --- |
+| "Estimated size when collected: 331 MB (12,004,701 rows)" | The number of rows is exact. The size is an estimate |
+| "Estimated size when collected: at least 240 MB (8,000,000+ rows)" | The count stopped after 2 seconds, or you stopped it. Click **Count all rows** to count to the end. This also runs the full query |
+| "Estimated size when collected: unknown" | The query has a step that needs all its input, for example a sort, a join, a group-by or a Python function. Click **Run query to estimate** to run the query. **This does about the same work as `collect()`**: it can take as long and use a lot of memory. Env vieweR counts the rows and does not keep them |
+
+- The size uses the same measure as the **Size** column and as `df.estimated_size()` of polars. For columns of numbers, dates, text and lists of numbers, it was within 1% in our tests. For other nested columns, it uses the average of the preview, thus it can be less accurate.
+- polars does not include all the memory of text in this measure. It keeps up to 16 bytes more for each text value. A query can also need more memory while it runs than its result uses.
+
+**What a preview can cost.** Some queries must read all their input before they can give the first row, for example a sort or a group-by. For these queries, a preview can take as long as `collect()`, and can use as much memory while it runs. If the query needs more memory than the computer has, polars can stop your session, as `collect()` can. Python functions in the query also run.
+
+**Stop a preview.** Close the tab. Env vieweR then discards the result, but polars can continue to run the query until its end.
+
+Env vieweR does not show previews of other lazy objects: DuckDB relations, Dask, Spark and Ibis objects, generators, iterators, and Julia iterators.
 
 ## Memory
 
@@ -117,6 +152,7 @@ A change to `envViewer.memoryReserveMB` or `envViewer.slowOperationSeconds` appl
 - **Columns of Python objects** (pandas `object` strings): Env vieweR converts these columns the first time that you sort them. On large tables, this takes some seconds.
 - **Julia:** The pane does not show variables in modules other than `Main`. The Pkg prompt does not tell Env vieweR when a command starts or stops.
 - The table viewer does not open arrays with three or more dimensions.
+- **Lazy queries:** Only polars `LazyFrame` objects have a preview, and the viewer shows at most their first 1,000 rows.
 
 ## Troubleshooting
 
@@ -128,4 +164,4 @@ A change to `envViewer.memoryReserveMB` or `envViewer.slowOperationSeconds` appl
 
 ## Privacy and security
 
-Env vieweR communicates with your sessions through a local socket. Only your user account can open this socket, and each window uses a random token. No data goes out of your machine. The agent can only read data: its protocol cannot run code or change a value. The full security notes are in `docs/SECURITY.md` in the source repository.
+Env vieweR communicates with your sessions through a local socket. Only your user account can open this socket, and each window uses a random token. No data goes out of your machine. The agent can only read data: its protocol cannot send code to your session or change a value. The agent runs a lazy query that you made only when you ask for its preview or its row count. The full security notes are in `docs/SECURITY.md` in the source repository.

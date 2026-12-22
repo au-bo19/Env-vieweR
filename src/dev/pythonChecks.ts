@@ -53,7 +53,7 @@ export async function nextPythonSession(api: VarPaneApi, since: number, pred: (s
 }
 
 /** Waits until the list of the session contains `names` (lists on demand: the pane is visible, or the check asks). */
-async function waitForVars(api: VarPaneApi, s: Session, names: string[], timeoutMs: number): Promise<boolean> {
+export async function waitForVars(api: VarPaneApi, s: Session, names: string[], timeoutMs: number): Promise<boolean> {
   const t0 = Date.now();
   while (!names.every((n) => s.vars.has(n))) {
     if (Date.now() - t0 > timeoutMs || s.state === 'disconnected') return false;

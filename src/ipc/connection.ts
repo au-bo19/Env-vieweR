@@ -75,7 +75,9 @@ interface Pending {
 }
 
 /** The requests that the agents run as jobs. They reply when the job is complete, and send progress before that. */
-const JOB_METHODS: ReadonlySet<Method> = new Set<Method>(['set_sort', 'set_filter', 'column_profile', 'estimate_size']);
+const JOB_METHODS: ReadonlySet<Method> = new Set<Method>(['set_sort', 'set_filter', 'column_profile', 'estimate_size', 'estimate_collect']);
+/** open_view is a job only when it runs a lazy query. */
+const isJob = (method: Method, params: object): boolean => JOB_METHODS.has(method) || (method === 'open_view' && (params as { preview?: boolean } | null)?.preview === true);
 /** The time from the start of a job to its first progress event (protocol/README.md "Progress"). */
 const JOB_PROGRESS_MS = 250;
 
@@ -179,7 +181,7 @@ export class AgentConnection {
           this.silent = true;
           this.onUnresponsiveEmitter.fire({ method, id, waitedMs: performance.now() - sentAt });
         }
-      }, this.opts.busyTimeoutMs + (JOB_METHODS.has(method) ? JOB_PROGRESS_MS : 0));
+      }, this.opts.busyTimeoutMs + (isJob(method, params) ? JOB_PROGRESS_MS : 0));
       timer.unref?.();
       const p: Pending = { method, sentAt, resolve: resolve as (r: Reply<Method>) => void, reject, timer };
       if (opts.signal) {

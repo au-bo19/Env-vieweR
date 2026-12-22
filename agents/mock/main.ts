@@ -21,6 +21,7 @@
  *                   `fail off` removes a pending one (the soak test)
  *   tooslow <ms>    the estimate of each set_sort and set_filter is <ms>, and the reply is TOO_SLOW, unless it repeats
  *                   the request that was refused last on that view within 60 s (the confirmation). `tooslow 0` ends it
+ *   querydelay <ms> a preview query and a full row count of a lazy variable take <ms>. 0 ends it
  *   stale data|shape|removed   sends view_stale for each open view. After shape or removed, pages fail with STALE
  *   drop            close the socket without bye
  *   quit            send bye, close, exit
@@ -98,6 +99,8 @@ interface View {
   refused: { key: string; at: number } | null;
   stale: 'data_changed' | 'shape_changed' | 'removed' | null;
   profiles: Map<string, RangeProfile | LevelsProfile>;
+  /** Only for a preview of a lazy query. */
+  lazy: { rows: number; bytes: number; slow: boolean } | null;
 }
 
 const visibleRows = (v: View): Int32Array | undefined => v.idx ?? v.perm ?? undefined;
@@ -113,6 +116,9 @@ let nextView = 1;
 let busyUntil = 0; // runasync: reply with BUSY until this time
 let jobDelayMs = 0;
 let slowMs = 0;
+let queryDelayMs = 0;
+/** The rows of a preview. */
+const PREVIEW_ROWS = 1000;
 let failNextTooLarge = false;
 let failNext: { code: ErrorCode; method: string | undefined } | null = null;
 
@@ -272,15 +278,26 @@ function handle(id: number, method: Method, p: Record<string, unknown>): Answer 
     }
     case 'open_view': {
       const n = node(p);
+      need(p.preview === undefined || typeof p.preview === 'boolean', 'preview must be true or false');
+      const open = (table: MockTableSpec, lazy: View['lazy']) => {
+        const vid = `v${nextView++}`;
+        views.set(vid, {
+          id: vid, table, ref: refTableOf(table), tableKey: lazy ? vid : n.name, version: 1,
+          keys: [], perm: null, filters: [], search: undefined, mask: null, maskCount: table.nrows, idx: null,
+          job: null, refused: null, stale: null, profiles: new Map(), lazy,
+        });
+        const columns = columnInfos(table);
+        const result = { view_id: vid, view_version: 1, nrows: table.nrows, ncols: columns.length, columns };
+        return { result: lazy ? { ...result, preview: { complete: lazy.rows < PREVIEW_ROWS } } : result };
+      };
+      if (p.preview) {
+        const q = n.lazy;
+        if (!q) throw new Fail('UNSUPPORTED', `A ${n.type_name} has no preview.`);
+        const full = q.table.nrows;
+        return runQuery(id, 'query', () => 0, () => open({ ...q.table, nrows: Math.min(full, PREVIEW_ROWS) }, { rows: full, bytes: full * q.table.kinds.length * 8, slow: q.slow }));
+      }
       if (!n.table) throw new Fail('UNSUPPORTED', `A ${n.type_name} cannot be shown as a table.`);
-      const vid = `v${nextView++}`;
-      views.set(vid, {
-        id: vid, table: n.table, ref: refTableOf(n.table), tableKey: n.name, version: 1,
-        keys: [], perm: null, filters: [], search: undefined, mask: null, maskCount: n.table.nrows, idx: null,
-        job: null, refused: null, stale: null, profiles: new Map(),
-      });
-      const columns = columnInfos(n.table);
-      return { result: { view_id: vid, view_version: 1, nrows: n.table.nrows, ncols: columns.length, columns } };
+      return open(n.table, null);
     }
     case 'get_page': {
       const v = view(p);
@@ -374,6 +391,14 @@ function handle(id: number, method: Method, p: Record<string, unknown>): Answer 
       }, (e) => respondError(id, e)).finally(() => deferred.delete(id));
       return DEFER;
     }
+    case 'estimate_collect': {
+      const q = view(p).lazy;
+      need(p.full === undefined || typeof p.full === 'boolean', 'full must be true or false');
+      if (!q) throw new Fail('UNSUPPORTED', 'This view is not a preview.');
+      const answer = { result: { complete: true, nrows: q.rows, bytes: q.bytes } };
+      if (!p.full) return q.slow ? { result: { complete: false } } : answer;
+      return runQuery(id, 'count', (part) => Math.floor(q.rows * part), () => answer);
+    }
     case 'estimate_size': {
       const n = node(p);
       return { result: { bytes: n.table ? n.table.nrows * n.table.kinds.length * 8 : n.size_bytes ?? 64, is_lower_bound: true } };
@@ -381,6 +406,29 @@ function handle(id: number, method: Method, p: Record<string, unknown>): Answer 
     default:
       throw new Fail('UNSUPPORTED', `Unknown method ${String(method)}.`);
   }
+}
+
+/** A query that takes `queryDelayMs`, with progress (`done` gives the rows for a part from 0 to 1) and cancel. */
+function runQuery(id: number, phase: string, done: (part: number) => number, answer: () => { result: object }): Answer {
+  const t0 = Date.now();
+  const end = () => {
+    clearInterval(timer);
+    deferred.delete(id);
+  };
+  const timer = setInterval(() => {
+    const part = queryDelayMs > 0 ? (Date.now() - t0) / queryDelayMs : 1;
+    if (part < 1) {
+      sendEvent({ type: 'event', method: 'progress', params: { id, done: done(part), total: 0, phase } });
+      return;
+    }
+    end();
+    respond(id, answer());
+  }, queryDelayMs > 0 ? 50 : 0);
+  deferred.set(id, () => {
+    end();
+    respondError(id, new Cancelled());
+  });
+  return DEFER;
 }
 
 /**
@@ -596,6 +644,10 @@ rl.on('line', (line) => {
     case 'tooslow':
       slowMs = ms;
       out({ event: 'tooslow', ms });
+      break;
+    case 'querydelay':
+      queryDelayMs = ms;
+      out({ event: 'querydelay', ms });
       break;
     case 'stale': {
       const reason = a === 'shape' ? 'shape_changed' : a === 'removed' ? 'removed' : 'data_changed';

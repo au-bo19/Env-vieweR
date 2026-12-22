@@ -14,5 +14,6 @@ export const AGENT_ERRORS: Partial<Record<ErrorCode, { message: string; detail?:
   NOT_FOUND: { message: 'No view v99.' },
   UNSUPPORTED: { message: 'A dict cannot be shown as a table.' },
   BAD_REQUEST: { message: 'Invalid params: no column 99.' },
+  QUERY_FAILED: { message: 'The query failed: ColumnNotFoundError: unable to find column "b".' },
   INTERNAL: { message: 'The agent failed: KeyError.' },
 };

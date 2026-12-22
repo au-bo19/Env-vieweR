@@ -11,7 +11,7 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 from . import config
 from .classify import type_info
 from .deferred import DEFERRED, ReqCtx
-from .engine import viewjobs
+from .engine import lazy, viewjobs
 from .errors import ProtoError, bad_request, brief, unsupported
 from .listing import Listing, var_info
 from .paths import children, lookup, resolve
@@ -117,10 +117,17 @@ class Service:
         truncated = len(text) > mc
         return {"text": text[:mc], "truncated": truncated}, None
 
-    def m_open_view(self, p: Dict[str, Any]) -> Tuple[Dict[str, Any], None]:
-        path = p.get("path")
+    def m_open_view(self, p: Dict[str, Any]) -> Any:
+        path, preview = p.get("path"), p.get("preview")
+        if preview is not None and type(preview) is not bool:
+            raise bad_request("preview must be true or false")
         obj, derived = lookup(self.namespace(), path)
         ti = type_info(type(obj))
+        if preview:
+            if not lazy.previewable(ti):
+                raise unsupported(f"A {ti.type_name} has no preview.")
+            lazy.start_preview(obj, lambda df: self.views.open_preview(list(path), obj, df), self.ctx, self._track)
+            return DEFERRED
         a = ti.adapter
         if a is None or not a.info(obj).get("viewable"):
             raise unsupported(f"A {ti.type_name} cannot be shown as a table.")
@@ -206,6 +213,19 @@ class Service:
         if kind not in ("range", "levels"):
             raise bad_request('kind must be "range" or "levels"')
         viewjobs.start_profile(v, obj, c, kind, self.ctx, self.busy_check, self._track)
+        return DEFERRED
+
+    def m_estimate_collect(self, p: Dict[str, Any]) -> Any:
+        v = self.views.get(p)
+        full = p.get("full")
+        if full is not None and type(full) is not bool:
+            raise bad_request("full must be true or false")
+        if v.origin is None:
+            raise unsupported("This view is not a preview.")
+        obj = v.origin()
+        if obj is None:
+            raise ProtoError("STALE", "The variable was removed.")
+        lazy.start_estimate(v, obj, bool(full), self.ctx, self.busy_check, self._track)
         return DEFERRED
 
     def m_estimate_size(self, p: Dict[str, Any]) -> Any:

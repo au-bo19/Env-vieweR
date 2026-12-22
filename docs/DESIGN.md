@@ -217,9 +217,19 @@ The agent supports Python 3.9 and newer, pandas 2 and 3, polars 1 and 2, numpy 1
 | polars DataFrame, Series | `slice`, `gather` | Multithreaded `arg_sort` and `filter` of polars |
 | pyarrow Table, RecordBatch | `slice`, `take` | `pyarrow.compute` |
 | numpy ndarray (1-D, 2-D) | Direct index | numpy |
-| polars LazyFrame, DuckDB relation, Ibis, Dask, Spark | The agent does not evaluate them | None |
+| polars LazyFrame | A preview of the first rows, only when the user asks for it (refer to "Previews of lazy queries") | On the rows of the preview |
+| DuckDB relation, Ibis, Dask, Spark | The agent does not evaluate them | None |
 
 The pandas adapter handles nullable integer types, categoricals, datetimes with time zones, `ArrowDtype` columns and the two storage types of `str`. Columns of `object` strings are the slow case. When pyarrow is available, the engine converts such a key column to Arrow one time for each view. This conversion has a budget check. The view keeps the result until the column gets a different array.
+
+**Previews of lazy queries** (`engine/lazy.py`)
+
+- `open_view` with `preview` collects `head(1000)` of the query on a helper thread. The view holds the small result, and a weak reference to the LazyFrame to find that the variable changed.
+- The agent uses `collect()`, not `collect(background=True)`. If the handle of a background query goes away before the query ends, polars panics on a thread of its pool and stops the process of the user. polars also does not reliably stop a cancelled query. Thus, after a cancel, the agent discards the late result.
+- `estimate_collect` gives the size of the full result: the number of rows, multiplied by the bytes for each row. The unit is that of `estimated_size()`, which the Size column uses for a collected table.
+  - Rows come from the metadata of the source when the plan drops no rows. If not, the agent counts the batches of `collect_batches`. polars makes batches only while the agent takes them, so this count really stops, and it pauses while user code runs.
+  - The width of columns with a fixed width comes from the preview. The same pass adds the real lengths of strings and of lists of numbers.
+- After each preview, the extension asks for the quick estimate, with a limit of 2 s. The agent does it only when it knows each line of the plan that `explain()` prints: scans, filters, projections and expressions that operate row by row. For all other plans (sorts, joins, group-bys, Python functions), and for remote files, only the user can start the count.
 
 **Views**
 
@@ -420,7 +430,7 @@ The agent is in the process of the user. Thus a crash or a large allocation in t
 1. Each entry point of the agent catches all exceptions and returns them as protocol errors. The agent writes nothing to the REPL and does not leave the REPL in an error state. The agent logs go to a file.
 2. No allocation that increases with the table size occurs without a budget check. Only index arrays, masks and key snapshots are permitted, and the engine estimates each of them first.
 3. The variable list uses only O(1) metadata. These calls are not permitted in the variable list: `memory_usage(deep=True)`, `Base.summarysize`, `len()` on an unknown iterable, and all properties of a lazy object.
-4. The agent does not evaluate lazy objects: polars LazyFrame, DuckDB relations, Dask, Spark, Ibis, generators, iterators and Julia `Iterators.*`. The pane shows them as "lazy".
+4. The agent does not evaluate lazy objects: polars LazyFrame, DuckDB relations, Dask, Spark, Ibis, generators, iterators and Julia `Iterators.*`. The pane shows them as "lazy". There is one exception: the preview of a polars LazyFrame, and the count of its rows, when the user asks for them. The agent never repeats a preview without the user.
 5. Safe previews: the agent shows full text only for known types (numbers, booleans, `None` or `nothing`, cut strings, small containers to a depth of 2 and 10 items, known table and array types). Other objects show their type name until the user expands them. Python `repr` runs with a time limit. The agent discards late and very large results.
 6. Nested structures have depth limits and cycle detection. Children come in pages of 100.
 7. The agent does not delay the next command of the user. It reads live objects only while the session is idle. Heavy work runs on worker threads over snapshots. Synchronous work for each request has a budget of 20 ms. (The budget cannot stop a C call. The agent logs the calls that go past it.)

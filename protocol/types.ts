@@ -165,6 +165,8 @@ export type ErrorCode =
   | 'UNSUPPORTED'
   /** Incorrect params. */
   | 'BAD_REQUEST'
+  /** A lazy query of the user failed (a preview or its row count). The message tells the reason. */
+  | 'QUERY_FAILED'
   /** A defect in the agent. */
   | 'INTERNAL'
   /** Not sent through the socket. The extension uses it to fail the pending requests when a socket closes. */
@@ -220,6 +222,8 @@ export interface VarInfo {
   has_children: boolean;
   /** The table viewer can open this value. */
   viewable: boolean;
+  /** A lazy query: the table viewer can show its first rows (open_view with `preview`), which runs the query. If absent, false. */
+  previewable?: boolean;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -411,6 +415,11 @@ export interface TextResult {
 
 export interface OpenViewParams {
   path: Path;
+  /**
+   * Run a lazy query and open a view of its first rows. The agent does this only for a `previewable` value and only
+   * when the user asks for it. The request is a job: it replies when the query is complete, and `cancel` stops it.
+   */
+  preview?: boolean;
 }
 export interface OpenViewResult {
   view_id: string;
@@ -418,6 +427,8 @@ export interface OpenViewResult {
   nrows: Count;
   ncols: Count;
   columns: ColumnInfo[];
+  /** Only for a preview. `complete`: the query has no more rows than the preview. */
+  preview?: { complete: boolean };
 }
 
 export interface GetPageParams {
@@ -469,6 +480,24 @@ export interface EstimateSizeResult {
   is_lower_bound: boolean;
 }
 
+/** The size that the full result of a previewed query would have. */
+export interface EstimateCollectParams {
+  /** A view that open_view made with `preview`. */
+  view_id: string;
+  /** Run the full query to count its rows, without a time limit. If absent, the agent does only quick work. */
+  full?: boolean;
+}
+export interface EstimateCollectResult {
+  /**
+   * True: `nrows` is the exact row count and `bytes` is an estimate. False: they are minimum values from a count that
+   * stopped early, or they are absent when only the full query can tell.
+   */
+  complete: boolean;
+  nrows?: Count;
+  /** In the unit of `VarInfo.size_bytes` of the collected table. */
+  bytes?: Count;
+}
+
 export interface CloseViewParams {
   view_id: string;
 }
@@ -492,6 +521,7 @@ export interface RequestMap {
   column_profile: { params: ColumnProfileParams; result: RangeProfile | LevelsProfile };
   get_cell: { params: GetCellParams; result: TextResult };
   estimate_size: { params: EstimateSizeParams; result: EstimateSizeResult };
+  estimate_collect: { params: EstimateCollectParams; result: EstimateCollectResult };
   close_view: { params: CloseViewParams; result: Empty };
   cancel: { params: CancelParams; result: Empty };
 }

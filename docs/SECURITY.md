@@ -31,6 +31,8 @@ Thus, a process that can read the environment of a session can connect. This pro
 
 The protocol has no eval operation and no write operation. Paths are lists of accessors (`name`, `attr`, `index`, `key`, `entry`), not code. Agents must not execute a string that they receive.
 
+One request runs code that is already in the session: the preview of a polars `LazyFrame` (`open_view` with `preview`) and the count of its rows (`estimate_collect` with `full`). They run the query of the user, with the Python functions and the file reads that it contains. The extension sends them only after a click, a double-click, Enter or a selection in **Open Table…** by the user. The quick size estimate after a preview can read the source files of the query again. It does not run Python functions.
+
 ## `process.env` injection
 
 The setting `envViewer.nativeRepl.injectProcessEnv` controls this injection. It is on by default. The token and the socket path go into the environment of the extension host. Thus the Native REPL of the Python extension gets them.

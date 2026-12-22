@@ -280,8 +280,15 @@ export class Grid {
     this.invalidate();
   }
 
+  /** The tab shows a preview of a lazy query (before init). */
+  private isPreview = false;
+  setPreview(): void {
+    this.isPreview = true;
+    this.updateStatus();
+  }
+
   failInit(code: ErrorCode, message: string): void {
-    this.initError = errorText('open', code, message);
+    this.initError = errorText(this.isPreview ? 'preview' : 'open', code, message);
     this.updateStatus();
     this.invalidate();
   }
@@ -344,7 +351,8 @@ export class Grid {
   private updateSizeText(): void {
     if (!this.initialized) return;
     const ctl = this.ctl;
-    const rows = ctl?.filtered ? `${fmtCount(this.nrows)} of ${fmtCount(this.totalRows)} rows` : `${fmtCount(this.totalRows)} rows`;
+    const total = `${fmtCount(this.totalRows)} ${this.isPreview ? 'preview ' : ''}rows`;
+    const rows = ctl?.filtered ? `${fmtCount(this.nrows)} of ${total}` : total;
     const keys = ctl?.applied.keys ?? [];
     const sorted = keys.length > 0 ? ` · sorted by ${sortDescription(keys, this.columns)}` : '';
     const n = this.columns.length;
@@ -1538,7 +1546,7 @@ export class Grid {
     if (err) return { text: err, cls: 'error', logs: !!this.ctl?.error?.logs };
     if (this.copying) return { text: this.session === 'busy' ? 'Copying… waiting for the session (Esc cancels)' : 'Copying… (Esc cancels)', cls: 'busy' };
     if (this.session === 'busy') return { text: this.initialized ? 'Session busy · rows load when it finishes' : 'Opening… the session is busy', cls: 'busy' };
-    if (!this.initialized) return { text: 'Opening…', cls: '' };
+    if (!this.initialized) return this.isPreview ? { text: 'Running the query…', cls: 'busy' } : { text: 'Opening…', cls: '' };
     if (this.loadError) return { text: this.loadError.text, cls: 'error', logs: this.loadError.logs };
     if (this.lastBlank) return { text: 'Loading…', cls: '' };
     return { text: '', cls: '' };

@@ -15,6 +15,8 @@ export interface MockNode {
   preview?: string;
   children?: () => MockNode[];
   table?: MockTableSpec;
+  /** A lazy query: its full result. `slow`: only the full query gives its row count. */
+  lazy?: { table: MockTableSpec; slow: boolean };
 }
 
 const fmt = (n: number) => n.toLocaleString('en-US');
@@ -83,7 +85,8 @@ export class MockVars {
           },
         ],
       },
-      leaf('lz', { name: 'lz' }, 'LazyFrame', 'lazy', 'LazyFrame (not evaluated)'),
+      { ...leaf('lz', { name: 'lz' }, 'LazyFrame', 'lazy', 'LazyFrame (not evaluated)'), lazy: { table: standardTable(12_004_701, 8, 13), slow: false } },
+      { ...leaf('lz_slow', { name: 'lz_slow' }, 'LazyFrame', 'lazy', 'LazyFrame (not evaluated)'), lazy: { table: standardTable(5_000_000, 4, 17), slow: true } },
       leaf('f', { name: 'f' }, 'function', 'function', 'f(x, y=2)'),
     ];
   }
@@ -123,6 +126,7 @@ export function toVarInfo(node: MockNode, parent: Path): VarInfo {
     has_children: !!node.children,
     viewable: !!node.table,
   };
+  if (node.lazy) v.previewable = true;
   if (node.shape) v.shape = node.shape;
   if (node.size_bytes !== undefined) v.size_bytes = node.size_bytes;
   if (node.size_is_lower_bound) v.size_is_lower_bound = true;

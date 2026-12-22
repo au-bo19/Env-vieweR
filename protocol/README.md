@@ -75,6 +75,16 @@ Other rules:
 - **A failure keeps the old state.** If a `set_sort` or `set_filter` fails or is cancelled, the view keeps its previous sort and filter.
 - **`capabilities`.** `"filter.regex"`: the agent accepts `regex` text filters, in the dialect of its engine. If the engine refuses a pattern, the agent replies with `BAD_REQUEST` and the message of the engine.
 
+## Previews of lazy queries
+
+A lazy object is a query that did not run yet. The variable list marks it with `previewable: true` when the agent can show its first rows.
+
+- **`open_view {path, preview: true}`** runs the query and opens a view of its first rows. The request is a job: it sends `progress` with the phase `"query"`, and `cancel` ends it. The result has `preview: {complete}`. `complete: true` means that the view has all rows of the query. Without `preview`, `open_view` on a lazy object fails with `UNSUPPORTED`.
+- **`estimate_collect {view_id, full?}`** gives the number of rows and the size that the full result would have. Without `full`, the agent does only quick work, and it never runs a costly query. With `full: true`, it runs the full query, and sends `progress` with the phase `"count"`, the rows until now as `done`, and a `total` of 0.
+- **The client sends `preview` and `full` only when the user asks for them.**
+- **`QUERY_FAILED`**: the query of the user failed. The message is one sentence with the reason.
+- `view_stale` for a preview means that the variable changed. The rows of the preview stay available.
+
 ## Binary pages
 
 `get_page` returns a `PageHeader` as `result`. The cells are in the payload. Each `BufRef` points into the payload.

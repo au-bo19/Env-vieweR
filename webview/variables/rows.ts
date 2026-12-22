@@ -7,6 +7,7 @@
  * or when a node is expanded or collapsed. Node tests examine it (test/variables/rows.test.ts).
  */
 import type { Path, VarInfo } from '../../protocol/types.ts';
+import { formatBytes } from '../shared/bytes.ts';
 
 export type GroupId = 'data' | 'values' | 'collections' | 'functions';
 export const GROUPS: { id: GroupId; label: string }[] = [
@@ -340,25 +341,16 @@ function rootName(key: string): string | null {
 
 function sameInfo(a: VarInfo, b: VarInfo): boolean {
   return a.summary === b.summary && a.type_name === b.type_name && a.kind === b.kind && a.size_bytes === b.size_bytes
-    && a.has_children === b.has_children && a.viewable === b.viewable && a.size_is_lower_bound === b.size_is_lower_bound
+    && a.has_children === b.has_children && a.viewable === b.viewable && a.previewable === b.previewable && a.size_is_lower_bound === b.size_is_lower_bound
     && (a.shape ?? []).join() === (b.shape ?? []).join();
 }
 
 // ---- formatting ---------------------------------------------------------------------------------
 
-const UNITS = ['B', 'KB', 'MB', 'GB', 'TB'];
-
 /** "512 B", "1.2 KB", "34 MB". "≥ " for minimum values. "" when the size is unknown. */
 export function formatSize(v: VarInfo): string {
   if (v.size_bytes === undefined) return '';
-  let n = v.size_bytes;
-  let u = 0;
-  while (n >= 1024 && u < UNITS.length - 1) {
-    n /= 1024;
-    u++;
-  }
-  const num = u === 0 ? String(n) : n >= 100 ? n.toFixed(0) : n >= 10 ? n.toFixed(1) : n.toFixed(2);
-  return `${v.size_is_lower_bound ? '≥ ' : ''}${num} ${UNITS[u]}`;
+  return `${v.size_is_lower_bound ? '≥ ' : ''}${formatBytes(v.size_bytes)}`;
 }
 
 /** "ran 2 min ago", from Date.now() values. */
