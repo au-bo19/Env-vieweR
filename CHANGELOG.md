@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Corrected: if you sorted a large table again before the first sort ended, the grid could stay empty until the next sort or filter.
+- Corrected: the `envViewer.*` settings had no effect, and the defaults always applied. If you changed a setting before, for example `envViewer.nativeRepl.injectProcessEnv`, your value now applies.
+- Corrected: a search for a number or a date did not find all rows if you typed the text gradually.
+- Corrected: after a filter for the value `0`, a filter for `false` (or the opposite) could show incorrect rows.
+
 ## 0.1.1 (preview), 2026-12-18
 
 - Corrected: after a sort or filter that took more than 250 ms to reply, the session showed as "running…" until the next command. Now, only your code and an agent that does not reply show as "running…".

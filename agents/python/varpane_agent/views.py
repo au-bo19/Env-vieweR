@@ -18,6 +18,7 @@ from it at the provisional version, and the pages after the first screen wait fo
 
 from __future__ import annotations
 
+import threading
 import weakref
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -31,7 +32,7 @@ from .page import PageWriter
 
 class View:
     __slots__ = ("id", "path", "ref", "source", "fp", "stale", "notified", "checked_gen",
-                 "state", "job", "conf", "profiles", "converted")
+                 "lock", "last_version", "state", "job", "conf", "profiles", "converted")
 
     def __init__(self, vid: str, path: list, obj: Any, source: Any) -> None:
         self.id = vid
@@ -49,6 +50,10 @@ class View:
             self.ref = lambda o=obj: o
         self.source = source
         self.fp = source.fingerprint(obj) if len(path) == 1 else source.shape_key(obj)
+        # Guards last_version, state, job, and the first screen and waiting requests of the job. The worker and
+        # the job threads use it for short steps only.
+        self.lock = threading.Lock()
+        self.last_version = 1
         self.state = ViewState(1, source.nrows)
         self.job: Any = None                  # the running sort or filter (engine/viewjobs.py)
         self.conf = Confirmations()           # TOO_SLOW, then the same request confirms
@@ -57,6 +62,11 @@ class View:
         self.stale: Optional[str] = None      # "removed" | "shape_changed" while requests fail
         self.notified: Optional[str] = None   # the last reason sent in view_stale
         self.checked_gen = -1
+
+    def new_version(self) -> int:
+        """The next view_version (with the lock held). Versions are never used again and never go down."""
+        self.last_version += 1
+        return self.last_version
 
 
 # Integers in headers stay below 2^53 (protocol/README.md). A row_start of 2^53 was sent back in the page
@@ -189,19 +199,17 @@ class Views:
     def _rows(self, v: View, need: Any, ctx: Any, answer: Any) -> Any:
         """(row mapping, version, nvisible) for a request. DEFERRED when it must wait for a sort job
         after its first screen (`need(first)` tells if the first screen covers the request)."""
-        job = v.job
-        st = v.state
-        if job is not None and job.first is not None and not job.done.is_set():
-            first = job.first
-            if need(first) or len(first) >= st.nvisible:
-                return first, job.first_version, st.nvisible
-            if ctx is not None:
-                job.waiting.append((ctx, answer))
-                if not job.done.is_set():
+        with v.lock:
+            job = v.job
+            st = v.state
+            if job is not None and job.first is not None:
+                first = job.first
+                if need(first) or len(first) >= st.nvisible:
+                    return first, job.first_version, st.nvisible
+                if ctx is not None:
+                    job.waiting.append((ctx, answer))
                     return DEFERRED
-                job.waiting.remove((ctx, answer))  # the job completed in the meantime
-                st = v.state
-        return st.rows, st.version, st.nvisible
+            return st.rows, st.version, st.nvisible
 
     def get_page(self, v: View, p: Dict[str, Any], ctx: Any = None) -> Any:
         start = _int(p.get("row_start"), "row_start must be a non-negative integer")

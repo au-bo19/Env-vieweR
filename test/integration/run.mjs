@@ -2,6 +2,7 @@
 //   npm run integration                       the self-check, the mock and Python sessions (some minutes)
 //   npm run bench:grid [-- --soak-ms N]       the full grid benchmark (approximately 15 minutes; keep the window visible)
 //   npm run bench:py                          the time from open to the first paint of 30M-row pandas and polars tables
+//   npm run integration -- --suite settings   the envViewer.* settings of the profile apply (some seconds)
 //   npm run integration -- --suite soak [--minutes N] [--seed N] [--sessions mock,py,jl,native,nb,ijulia] [--rows N]
 //                                             the soak test. Keep the window visible. The test takes the focus
 //                                             one time, for the access dialog of Jupyter.
@@ -35,6 +36,10 @@ fs.writeFileSync(path.join(udd, 'User', 'settings.json'), JSON.stringify({
   'terminal.integrated.confirmOnExit': 'never',
   'terminal.integrated.confirmOnKill': 'never',
   'envViewer.disconnectedGraceSeconds': 1,
+  ...(suite === 'settings' ? {
+    'envViewer.nativeRepl.injectProcessEnv': false, 'envViewer.disconnectedGraceSeconds': 7,
+    'envViewer.memoryReserveMB': 4096, 'envViewer.slowOperationSeconds': 90,
+  } : {}),
 }, null, 1));
 const out = path.join(tmp, 'result.json');
 const results = path.join(repo, 'bench', 'results');
@@ -244,7 +249,7 @@ if (rt) console.log(`extension-host round trip, 100 × 30: p50 ${rt.p50} ms, p95
 console.log(`activation ${res.activationMs} ms; VS Code ${res.vscode}, Electron Node ${res.electronNode}`);
 // The results of the check suite go to integration-<date>.json. A run of a different VS Code
 // (VARPANE_INT_CODE) adds its version to the name, thus it does not replace the file of the main run.
-const kind = suite === 'jlcheck' ? 'jlcheck' : suite === 'sortmock' ? 'sortmock' : `integration${vsix ? '-vsix' : ''}${process.env.VARPANE_INT_CODE ? `-vscode${res.vscode}` : ''}`;
+const kind = suite === 'jlcheck' || suite === 'sortmock' || suite === 'settings' ? suite : `integration${vsix ? '-vsix' : ''}${process.env.VARPANE_INT_CODE ? `-vscode${res.vscode}` : ''}`;
 const keep = path.join(results, `${kind}-${res.startedAt.slice(0, 10)}.json`);
 fs.writeFileSync(keep, JSON.stringify(res, null, 1) + '\n');
 console.log(`wrote ${path.relative(repo, keep)}`);

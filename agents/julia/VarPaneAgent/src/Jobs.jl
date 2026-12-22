@@ -34,6 +34,7 @@ mutable struct Job
     done::Threads.Atomic{Bool}
     finish_cbs::Vector{Any}
     # the first screen of a sort (top-k rows) while the full sort runs, and the requests that wait for the job
+    # (View.vlock guards the first screen, and also plock guards the requests)
     first::Union{Nothing,Vector{Int32}}
     first_version::Int
     waiting::Vector{Any}            # (ctx, answer::Function)

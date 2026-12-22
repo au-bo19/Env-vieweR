@@ -338,6 +338,94 @@ end
         delete!(NS6, :tf)
     end
 
+    @testset "a search that the user types gradually is equal to the direct search" begin
+        NS6[:tg] = (s=Union{Missing,String}["a31", "3", missing, "x", "2024-01-01", "ab"], i=Int64[1, 3, 31, 31, 5, 6],
+            f=Union{Missing,Float64}[31.2, NaN, 3.0, missing, 3.14, 7], d=[Date(2024, 1, k) for k in 1:6],
+            t=[DateTime(2024, 1, 1, 12) - Day(k) for k in 0:5])
+        vid = open6("tg")
+        search(q) = call6("set_filter", Dict("view_id" => vid, "filters" => Any[], "search" => Dict{String,Any}("text" => q)))
+        for (texts, want) in ((["3", "31"], [1, 3, 4]), (["3", "3.", "3.1"], [5]), (["2024-01-0", "2024-01-01"], [1, 5]), (["a", "ab"], [6]))
+            for q in texts
+                @test search(q) isa Dict
+            end
+            @test visible6(vid) == want
+            @test call6("set_filter", Dict("view_id" => vid, "filters" => Any[])) isa Dict
+            @test search(last(texts)) isa Dict
+            @test visible6(vid) == want
+        end
+        delete!(NS6, :tg)
+    end
+
+    @testset "narrows: true only when each new row is also an old row" begin
+        S(t, cs=false) = Dict{String,Any}("text" => t, "case_sensitive" => cs)
+        F(c, op, kv...) = Dict{String,Any}("col" => c, "op" => op, kv...)
+        nar(old, new, a=false, b=false) = E.narrows(Any[], S(old, a), Any[], S(new, b))
+        for (old, new) in (("a", "ab"), ("b", "ab"), ("3", "3a"), ("3", "3 a"), ("2024-01-01", "2024-01-01T"), ("a", "a"),
+                # the same value as before: only the text part changes
+                ("3", "3"), ("3", " 3"), ("2024-01-01", "2024-01-01 "))
+            @test nar(old, new)
+        end
+        for (old, new) in (("ab", "a"), ("a", "b"), ("a", ""), ("", "a"),
+                # the new text finds other numbers or dates
+                ("3", "31"), ("1", "31"), ("3", "3.1"), ("3", "3.0"), ("-", "-5"), ("e", "1e3"), (" ", " 3"), ("2024-01-0", "2024-01-01"))
+            @test !nar(old, new)
+        end
+        @test nar("a", "ab", false, true)
+        @test !nar("a", "ab", true, false)
+        f0 = F(0, "range", "min" => 0)
+        @test E.narrows(Any[], S("3"), Any[f0], S("3"))      # a filter in addition to a number search
+        @test !E.narrows(Any[f0], S("3"), Any[f0], nothing)
+        @test !E.narrows(Any[f0], nothing, Any[], S("a"))
+        @test E.narrows(Any[f0], nothing, Any[f0], S("31"))  # no search before
+
+        # All pairs over a table with a column of each type that a filter or the search treats differently.
+        rng = Xoshiro(41)
+        n = 720
+        pick(T, xs) = T[rand(rng, xs) for _ in 1:n]
+        nums = [missing, 0, 1, 3, 31, 314, -5, 1000]
+        cols = Any[
+            pick(Union{Missing,String}, [missing, "", "3", "31", "a31", "3.14", "2024-01-01", "x 2024-01-01T", "Éa", "éA", "ab", "true", "-5", "1e3", " 3 "]),
+            pick(Union{Missing,Int64}, nums),
+            pick(Union{Missing,Float64}, [missing, NaN, Inf, -Inf, -0.0, 3.0, 3.1, 3.14159, 31.0, 31.4, -5.0, 1000.0]),
+            pick(Union{Missing,Date}, [missing, Date(2023, 12, 31), Date(2024, 1, 1), Date(2024, 1, 2)]),
+            pick(Union{Missing,DateTime}, [missing, DateTime(2024, 1, 1), DateTime(2023, 12, 31, 23), DateTime(2024, 1, 2)]),
+            pick(Union{Missing,Bool}, [missing, true, false])]
+        snaps = E.Snap[E.snapshot(c, E.column_plan("c", c)...) for c in cols]
+        rows_of(p) = BitVector(p(r) for r in 1:n)
+        """The number of pairs that narrow, and the pairs of them that are not subsets."""
+        function pairs_of(specs, rows)
+            got, bad = 0, Any[]
+            for (o, old) in zip(specs, rows), (w, new) in zip(specs, rows)
+                E.narrows(o..., w...) || continue
+                got += 1
+                all(new .<= old) || push!(bad, (o, w))
+            end
+            got, bad
+        end
+        texts = ["", " ", "-", "3", " 3", "3 ", "3a", "31", "31.", "3.", "3.0", "3.1", "3.14", ".1", "1", "a31", "-5", "+3", "1e", "1e3", "e3", "e",
+            "2024", "2024-01-0", "2024-01-01", " 2024-01-01", "2024-01-01T", "2024-01-011", "2024-02-31", "É", "é", "éa", "ÉA", "a", "A", "ab",
+            "true", "Infinity", "nan"]
+        specs = [(Any[], S(t, cs)) for t in texts for cs in (false, true)]
+        got, bad = pairs_of(specs, [rows_of(E.search_pred(snaps[1:5], s["text"], s["case_sensitive"])) for (_, s) in specs])
+        @test bad == []
+        @test got > 100  # the common cases still narrow
+
+        fs = Any[F(0, op, "text" => t, "case_sensitive" => cs) for op in ("contains", "starts_with", "equals", "regex")
+            for t in ("", "3", "31", "a", "É", "éa", "[^a]") for cs in (false, true)]
+        for c in (1, 2, 3), m in (false, true), b in ((), ("min" => 3,), ("min" => "3.5",), ("max" => 31,), ("min" => 3, "max" => 31),
+                ("min" => "-Infinity",), ("max" => "Infinity",))
+            push!(fs, F(c, "range", "include_missing" => m, b...))
+        end
+        for c in (0, 1, 2, 5), v in (Any[], Any[nothing], Any[3], Any["3"], Any["3", nothing], Any[3, 31], Any[0], Any[1], Any[false], Any[true], Any[true, false])
+            push!(fs, F(c, "in", "values" => v))
+        end
+        append!(fs, [F(c, op) for c in 0:5 for op in ("is_missing", "not_missing")])
+        append!(fs, [F(5, op) for op in ("is_true", "is_false")])
+        got, bad = pairs_of([(Any[f], nothing) for f in fs], [rows_of(E.filter_pred(snaps[f["col"]+1], f)) for f in fs])
+        @test bad == []
+        @test got > length(fs)  # more than each filter with itself
+    end
+
     @testset "profiles" begin
         t = (f=Union{Missing,Float64}[1.5, NaN, missing, -0.0, Inf], i=Int64[typemin(Int64), 5, 0, typemax(Int64), 1],
             s=Union{Missing,String}["b", "a", missing, "a", "é"], b=Bool[true, false, true, true, false])

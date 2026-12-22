@@ -7,6 +7,7 @@
 # 5. Hostile values: the engine never calls an isless, == or hash that throws or loops. Vector{Any}.
 # 6. A busy session: the job stops. The command of the user takes the same time as alone (within 5%).
 # 8. A regex that backtracks: the match limit of PCRE gives BAD_REQUEST. The user can cancel a slow regex.
+# 9. A new sort or filter replaces a running job: the view versions never go down, also if the old job ends late.
 
 struct Evil6
     x::Int
@@ -46,6 +47,41 @@ end
 K6(c, d=false) = Any[Dict{String,Any}("col" => c, "desc" => d, "nulls_last" => true)]
 open6f(s, name) = exec(s, "open_view"; path=np(name))[1]["view_id"]
 jobof(s, rid) = lock(() -> get(s.inflight, rid, nothing), s.ilock)
+
+"""
+A request whose job stops at two points until the test opens them: before its first chunk (`start`), and
+immediately after its first screen (`rest`, where a cancel cannot stop it).
+"""
+struct Gated6
+    start::Base.Event
+    rest::Base.Event
+    first::Base.Event
+    ctx::Any
+end
+function gated6(s, method; kw...)
+    start, rest, first = Base.Event(), Base.Event(), Base.Event()
+    c = VA.ReqCtx(0)
+    ctx = VA.ReqCtx(0, c.reply, (d, t, ph) -> (ph == "first_screen" && (notify(first); wait(rest)); nothing), c.later, c.replies, c.events)
+    s.busy = () -> (wait(start); false)
+    s.ctx = ctx
+    @test VA.handle(s, method, Dict{String,Any}(String(k) => v for (k, v) in kw))[1] === VA.DEFERRED
+    Gated6(start, rest, first, ctx)
+end
+open6!(g::Gated6) = (notify(g.start); notify(g.rest))
+"""Opens all gates and gives the result, or (:error, code)."""
+end6(g::Gated6) = (open6!(g); wait6(g.ctx))
+wait_first6(g::Gated6) = (notify(g.start); @test timedwait(() -> g.first.set, 30.0) === :ok)
+
+"""A source that calls a hook before each snapshot, on the worker."""
+struct HookSource6 <: VA.Source
+    inner::VA.Source
+    hook::Any
+end
+VA.src_nrows(h::HookSource6) = VA.src_nrows(h.inner)
+VA.src_columns(h::HookSource6) = VA.src_columns(h.inner)
+VA.src_fingerprint(h::HookSource6, x) = VA.src_fingerprint(h.inner, x)
+VA.src_shape_key(h::HookSource6, x) = VA.src_shape_key(h.inner, x)
+VA.src_snapshot(h::HookSource6, x, c::Int) = (h.hook(); VA.src_snapshot(h.inner, x, c))
 
 @testset "job faults (in process)" begin
     @testset "1. a user thread resizes the table during snapshots, sorts and filters: OK or STALE" begin
@@ -209,6 +245,98 @@ jobof(s, rid) = lock(() -> get(s.inflight, rid, nothing), s.ilock)
         r = wait6(ctx)
         @test r == (:error, "CANCELLED") || r isa Dict  # complete before the cancel on a fast machine
         @test time() - t0 < 10
+    end
+
+    @testset "9. a new job replaces a job that showed its first screen" begin
+        trace("job faults: 9. replaced jobs")
+        x = rand(20_000)
+        up, down = sortperm(x), sortperm(x; rev=true)
+        half = Any[Dict{String,Any}("col" => 0, "op" => "range", "max" => 0.5)]
+        s = VA.Service(Dict{Symbol,Any}(:a => (x=x,)))
+        versions = Int[]  # as the client sees them, in results and pages
+        see!(v) = (push!(versions, v); v)
+        """(version, row numbers) of the first 5 rows. The grid discards a page with a lower version than before."""
+        function page9(vid)
+            h, parts = VA.handle(s, "get_page", Dict{String,Any}("view_id" => vid, "row_start" => 0, "row_count" => 5, "columns" => Any[0]))
+            see!(h["view_version"])
+            haskey(h, "row_ids") || return h["view_version"], collect(1:5)
+            ref = h["row_ids"]["values"]
+            bytes = reduce(vcat, (Vector{UInt8}(p) for p in parts))[ref["offset"]+1:ref["offset"]+ref["length"]]
+            h["view_version"], Int.(collect(reinterpret(Int32, bytes))) .+ 1
+        end
+        """Opens the view and starts sort A up to its first screen. Gives (view ID, A, version of the first screen)."""
+        function first9()
+            empty!(versions)
+            vid = open6f(s, :a)
+            see!(1)
+            a = gated6(s, "set_sort"; view_id=vid, keys=K6(0))
+            wait_first6(a)
+            v, rows = page9(vid)
+            @test v > 1 && rows == up[1:5]
+            vid, a, v
+        end
+        """B completes: its result and the pages after it agree."""
+        function finish9(vid, b, rows)
+            r = end6(b)
+            @test r isa Dict
+            see!(r["view_version"])
+            @test page9(vid) == (r["view_version"], rows)
+            r
+        end
+        cases = [("sort", "set_sort", (keys=K6(0, true),), down[1:5]), ("clear the sort", "set_sort", (keys=Any[],), collect(1:5)),
+            ("filter", "set_filter", (filters=half,), findall(<=(0.5), x)[1:5])]
+        @testset "B is a $name" for (name, method, params, rows) in cases
+            # A ends before B commits.
+            vid, a, shown = first9()
+            b = gated6(s, method; view_id=vid, params...)
+            v, got = page9(vid)     # the old rows come back when B starts, at a new version
+            @test v > shown && got == 1:5
+            @test end6(a) == (:error, "CANCELLED")
+            page9(vid)
+            finish9(vid, b, rows)
+            @test issorted(versions)
+            # A ends after B commits.
+            vid, a, _ = first9()
+            b = gated6(s, method; view_id=vid, params...)
+            r = finish9(vid, b, rows)
+            @test end6(a) == (:error, "CANCELLED")
+            @test page9(vid) == (r["view_version"], rows)
+            @test issorted(versions)
+        end
+        @testset "A ends during the first screen of B" begin
+            vid, a, shown = first9()
+            b = gated6(s, "set_sort"; view_id=vid, keys=K6(0, true))
+            wait_first6(b)
+            v, rows = page9(vid)
+            @test v > shown && rows == down[1:5]
+            @test end6(a) == (:error, "CANCELLED")
+            @test page9(vid) == (v, down[1:5])
+            finish9(vid, b, down[1:5])
+            @test issorted(versions)
+        end
+        @testset "a cancel, then B before the revert of A" begin
+            vid, a, _ = first9()
+            VA.cancel!(@atomic s.views.views[vid].job)
+            b = gated6(s, "set_sort"; view_id=vid, keys=K6(0, true))
+            @test end6(a) == (:error, "CANCELLED")
+            page9(vid)
+            finish9(vid, b, down[1:5])
+            @test issorted(versions)
+        end
+        @testset "a filter that commits while a sort starts is not lost" begin
+            vid = open6f(s, :a)
+            view = s.views.views[vid]
+            a = gated6(s, "set_filter"; view_id=vid, filters=half)
+            source = view.source
+            view.source = HookSource6(source, () -> end6(a))  # the filter completes during the snapshot of the sort
+            b = gated6(s, "set_sort"; view_id=vid, keys=K6(0, true))
+            view.source = source
+            ra = end6(a)
+            @test ra isa Dict
+            rb = finish9(vid, b, filter(i -> x[i] <= 0.5, down)[1:5])
+            @test rb["view_version"] > ra["view_version"]
+            @test rb["nrows_visible"] == ra["nrows_visible"]
+        end
     end
 
     @testset "2. the socket dropped mid-sort: the job stops; nothing is sent; reconnect" begin

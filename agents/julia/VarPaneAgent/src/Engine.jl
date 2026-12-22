@@ -1185,7 +1185,10 @@ end
 
 rows_of_mask(mask::BitVector, count::Int) = visible_rows(Job(:x), mask, count, nothing)
 
-"""True when the new filter set only removes rows that the old set kept (a narrower filter)."""
+"""
+True when the new filter set only removes rows that the old set kept (a narrower filter). A longer search text
+finds fewer strings, but not fewer numbers or dates, which match by value ("31" finds the number 31, "3" does not).
+"""
 function narrows(old_f::Vector{Any}, old_s, new_f::Vector{Any}, new_s)
     ot = old_s === nothing ? "" : get(old_s, "text", "")
     nt = new_s === nothing ? "" : get(new_s, "text", "")
@@ -1193,13 +1196,24 @@ function narrows(old_f::Vector{Any}, old_s, new_f::Vector{Any}, new_s)
     if !isempty(ot)
         (get(old_s, "case_sensitive", false) === true && get(something(new_s, Dict{String,Any}()), "case_sensitive", false) !== true) && return false
         occursin(ot, nt) || return false
+        vals = _value_query(nt)
+        vals == (nothing, nothing) || vals == _value_query(ot) || return false
     end
     all(f -> any(g -> _tighter(g, f), new_f), old_f)
 end
 
+"""What a search text finds in the columns that match by value (numbers and dates), from the parsers of the
+search. (nothing, nothing) when it finds only text."""
+_value_query(text::AbstractString) = (parse_number_query(text), parse_date_query(text))
+
+# Equality with types: in Julia, 0 == false, but they are different values for a filter.
+_same(a, b) = typeof(a) === typeof(b) && isequal(a, b)
+_same(a::AbstractVector, b::AbstractVector) = length(a) == length(b) && all(i -> _same(a[i], b[i]), eachindex(a, b))
+_same(a::AbstractDict, b::AbstractDict) = length(a) == length(b) && all(k -> haskey(b, k) && _same(a[k], b[k]), keys(a))
+
 function _tighter(g, f)
     get(g, "col", -1) == get(f, "col", -2) || return false
-    g == f && return true
+    _same(g, f) && return true
     op = get(f, "op", "")
     get(g, "op", "") == op || return false
     if op == "range"
@@ -1214,7 +1228,8 @@ function _tighter(g, f)
         a, b = String(get(f, "text", "")), String(get(g, "text", ""))
         return op == "contains" ? occursin(a, b) : startswith(b, a)
     elseif op == "in"
-        return issubset(Set(get(g, "values", Any[])), Set(get(f, "values", Any[])))
+        typed(d) = Set{Any}((typeof(x), x) for x in get(d, "values", Any[]))
+        return issubset(typed(g), typed(f))
     end
     false
 end

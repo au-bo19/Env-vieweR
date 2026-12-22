@@ -31,6 +31,9 @@ import path from 'node:path';
  */
 declare const VARPANE_DEV: boolean;
 
+/** The section of the settings in package.json (contributes.configuration). Internal IDs keep the name varpane. */
+const CONFIG_SECTION = 'envViewer';
+
 export interface VarPaneApi {
   registry: SessionRegistry;
   env: AgentEnv;
@@ -63,7 +66,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<VarPan
   const channel = vscode.window.createOutputChannel('Env vieweR', { log: true });
   context.subscriptions.push(channel);
   const log = wrapChannel(channel);
-  const cfg = vscode.workspace.getConfiguration('varpane');
+  const cfg = vscode.workspace.getConfiguration(CONFIG_SECTION);
   const version = String(context.extension.packageJSON.version ?? '0.0.0');
 
   // Editor links: the location where code ran, and the newest source file of the Interactive Window (for labels).
@@ -112,7 +115,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<VarPan
   // The compile caches of the Julia agent are in the depot of Env vieweR, never in ~/.julia.
   const juliaDepot = path.join(context.globalStorageUri.fsPath, 'julia-depot');
   const budgetSettings = (): BudgetSettings => {
-    const c = vscode.workspace.getConfiguration('varpane');
+    const c = vscode.workspace.getConfiguration(CONFIG_SECTION);
     return { memoryReserveMB: c.get<number>('memoryReserveMB', 0), slowOperationSeconds: c.get<number>('slowOperationSeconds', DEFAULT_SLOW_SECONDS) };
   };
   const env = buildAgentEnv(ipcPath, token, context.extensionPath, context.logUri.fsPath, juliaDepot, budgetSettings());
@@ -126,7 +129,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<VarPan
     { dispose: () => undoProcessEnv?.() },
     // Sessions that start after a change of the budget settings get the new values.
     vscode.workspace.onDidChangeConfiguration((e) => {
-      if (!e.affectsConfiguration('envViewer.memoryReserveMB') && !e.affectsConfiguration('envViewer.slowOperationSeconds')) return;
+      if (!e.affectsConfiguration(`${CONFIG_SECTION}.memoryReserveMB`) && !e.affectsConfiguration(`${CONFIG_SECTION}.slowOperationSeconds`)) return;
       undoProcessEnv?.();
       delete env.vars.VARPANE_MEMORY_RESERVE_MB;
       delete env.vars.VARPANE_TOO_SLOW_S;
@@ -157,7 +160,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<VarPan
     registry,
     links: linkState,
     logger: log,
-    autoAttach: () => vscode.workspace.getConfiguration('varpane').get<boolean>('jupyter.autoAttach', true),
+    autoAttach: () => vscode.workspace.getConfiguration(CONFIG_SECTION).get<boolean>('jupyter.autoAttach', true),
     onAccessDenied: () => variables?.setNotice(ACCESS_NOTICE),
     onRestarting: (linkId, at) => restartingAt.set(linkId, at),
     prepareJulia: () => julia.ensurePrecompiled(),

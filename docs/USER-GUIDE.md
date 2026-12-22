@@ -105,7 +105,7 @@ Before a sort or filter starts, Env vieweR compares the memory that the operatio
 | `envViewer.busyTimeoutMs` | `250` | If a session does not reply within this time, the pane shows the session as busy, not as disconnected |
 | `envViewer.disconnectedGraceSeconds` | `30` | The time that a closed session stays in the list, in gray |
 
-A change to `envViewer.memoryReserveMB` or `envViewer.slowOperationSeconds` applies only to sessions that start after the change.
+A change to `envViewer.memoryReserveMB` or `envViewer.slowOperationSeconds` applies only to sessions that start after the change. A change to `envViewer.busyTimeoutMs` or `envViewer.disconnectedGraceSeconds` applies after you reload the window.
 
 ## Limits
 

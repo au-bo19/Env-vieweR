@@ -456,7 +456,13 @@ async function delay(ctx: JobCtx, phase: string): Promise<void> {
 
 /** Starts the job of a view. A running job on the view is cancelled first (one job for each view). */
 function startJob(v: View, id: number, kind: Job['kind'], run: (job: Job) => Promise<void>): void {
-  v.job?.ctx && (v.job.ctx.cancelled = true);
+  const old = v.job;
+  if (old) {
+    old.ctx.cancelled = true;
+    // Its first screen goes away now, at a new version: the old job can end after the new job.
+    if (old.firstScreen) v.version++;
+    old.firstScreen = null;
+  }
   const job: Job = { id, kind, ctx: null as unknown as Job['ctx'], firstScreen: null, waiting: new Map(), progress: null, done: false };
   job.ctx = makeCtx(job);
   v.job = job;
@@ -493,6 +499,7 @@ async function runSort(v: View, job: Job, keys: SortKey[]): Promise<void> {
     const cols = [];
     for (const k of keys) cols.push(await keyCache.get(ctx, v.table, v.ref, k.col, v.tableKey));
     const fs = await topK(ctx, v.ref, keys, cols, v.mask);
+    if (ctx.cancelled) throw new Cancelled();
     if (fs) {
       job.firstScreen = fs;
       v.version++;

@@ -632,7 +632,8 @@ def rows_of_mask(job: Job, mask: Any, count: int, n: int) -> Any:
 
 def narrows(old_f: List[Dict[str, Any]], old_s: Optional[Dict[str, Any]], new_f: List[Dict[str, Any]], new_s: Optional[Dict[str, Any]]) -> bool:
     """True when the new filter set can only remove rows that the old set kept. Then the engine evaluates it
-    only over the current visible rows."""
+    only over the current visible rows. A longer search text finds fewer strings, but not fewer numbers or
+    dates, which match by value ("31" finds the number 31, "3" does not)."""
     if not old_f and not (old_s and old_s.get("text")):
         return False
     ot = (old_s or {}).get("text") or ""
@@ -642,16 +643,26 @@ def narrows(old_f: List[Dict[str, Any]], old_s: Optional[Dict[str, Any]], new_f:
             return False  # the matches without case are a superset of the matches with case
         if ot not in nt:
             return False
+        values = _value_query(nt)
+        if values != (None, None) and values != _value_query(ot):
+            return False
     for f in old_f:
         if not any(_tighter(g, f) for g in new_f):
             return False
     return True
 
 
+def _value_query(text: str) -> Tuple[Any, Any]:
+    """What a search text finds in the columns that match by value (numbers and dates), from the parsers of the
+    search. (None, None) when it finds only text."""
+    num = parse_number_query(text)
+    return None if num is None else (num.q, num.int, num.half), parse_date_query(text)
+
+
 def _tighter(g: Dict[str, Any], f: Dict[str, Any]) -> bool:
     if g.get("col") != f.get("col"):
         return False
-    if g == f:
+    if repr(g) == repr(f):  # not ==: in Python, 0 == False, but they are different values for a filter
         return True
     op = f.get("op")
     if g.get("op") != op:

@@ -33,7 +33,7 @@ from varpane_agent.adapters import column_info  # noqa: E402
 from varpane_agent.deferred import DEFERRED, ReqCtx  # noqa: E402
 from varpane_agent.engine import columns as ec  # noqa: E402
 from varpane_agent.engine import cost, jobs  # noqa: E402
-from varpane_agent.engine.filters import py_predicate  # noqa: E402
+from varpane_agent.engine.filters import narrows, py_predicate  # noqa: E402
 from varpane_agent.engine.jobs import Job  # noqa: E402
 from varpane_agent.engine.pysort import order_values  # noqa: E402
 from varpane_agent.errors import ProtoError  # noqa: E402
@@ -138,6 +138,7 @@ FILTERS = [
     [{"col": 10, "op": "range", "min": 2, "max": 7}, {"col": 5, "op": "not_missing"}, {"col": 7, "op": "is_false"}],
 ]
 SEARCHES = [{"text": "éclair"}, {"text": "Éclair", "case_sensitive": True}, {"text": "3.14"}, {"text": "-5"}, {"text": "2020-02-29"}]
+GRADUAL = [["3", "31", "31."], ["3", "3.", "3.1", "3.14"], ["-", "-5", "-50"], ["2020-02", "2020-02-2", "2020-02-29"], ["é", "éc", "éclair"]]
 MULTI = [[K(10), K(1, True)], [K(5, False, False), K(7, True), K(10)], [K(6, True), K(4)], [K(7), K(9, True)], [K(2, True), K(3, False, False)]]
 
 
@@ -203,6 +204,18 @@ class ParityBase:
                 # The reference searches all sf columns. Tables without some columns search fewer.
                 want = Ref_visible_subset(self.which, [K(1, True)], [], s)
                 self.assertEqual(visible_rows(self.svc, self.vid, r["nrows_visible"]), want)
+
+    def test_search_typed_gradually(self):
+        """Each step on the result of the step before it: the same rows as the direct search."""
+        for texts in GRADUAL:
+            call(self.svc, "set_filter", {"view_id": self.vid, "filters": []})
+            for text in texts:
+                if not self.has(*range(11)) and text in ("2020-02-29",):
+                    continue
+                with self.subTest(texts=texts, text=text):
+                    r = call(self.svc, "set_filter", {"view_id": self.vid, "filters": [], "search": {"text": text}})
+                    want = Ref_visible_subset(self.which, [], [], {"text": text})
+                    self.assertEqual(visible_rows(self.svc, self.vid, r["nrows_visible"]), want)
 
     def test_profiles(self):
         from varpane_agent.engine.profile import profile as py_profile
@@ -476,6 +489,93 @@ class Properties(unittest.TestCase):
                 fresh, cf = evaluate(Job("t"), compile_plan(cols, f2, None, {}), n)
                 self.assertEqual(cn, cf)
                 self.assertEqual(bytes(narrow), bytes(fresh))
+
+
+# ---- narrower filters --------------------------------------------------------------------------------
+
+class Narrowing(unittest.TestCase):
+    """narrows() is true only when each row of the new set is also in the old set."""
+
+    def test_search(self):
+        def n(old, new, old_cs=False, new_cs=False):
+            return narrows([], {"text": old, "case_sensitive": old_cs}, [], {"text": new, "case_sensitive": new_cs})
+        for old, new in (("a", "ab"), ("b", "ab"), ("3", "3a"), ("3", "3 a"), ("2024-01-01", "2024-01-01T"), ("2024-0", "2024-02-3x"), ("a", "a"),
+                         # the same value as before: only the text part changes
+                         ("3", "3"), ("3", " 3"), ("2024-01-01", "2024-01-01 ")):
+            with self.subTest(old=old, new=new):
+                self.assertTrue(n(old, new))
+        for old, new in (("ab", "a"), ("a", "b"), ("a", ""), ("", "a"),
+                         # the new text finds other numbers or dates
+                         ("3", "31"), ("1", "31"), ("3", "3.1"), ("3", "3.0"), ("-", "-5"), ("e", "1e3"), (" ", " 3"),
+                         ("2024-01-0", "2024-01-01")):
+            with self.subTest(old=old, new=new):
+                self.assertFalse(n(old, new))
+        self.assertTrue(n("a", "ab", new_cs=True))
+        self.assertFalse(n("a", "ab", old_cs=True))
+        f = {"col": 0, "op": "range", "min": 0}
+        self.assertTrue(narrows([], {"text": "3"}, [f], {"text": "3"}), "a filter in addition to a number search")
+        self.assertFalse(narrows([f], {"text": "3"}, [f], None))
+        self.assertFalse(narrows([f], None, [], {"text": "a"}))
+        self.assertTrue(narrows([f], None, [f], {"text": "31"}), "no search before")
+
+    def table(self):
+        """A column of each type that a filter or the search treats differently, with missing values and NaN."""
+        nan, inf = float("nan"), math.inf
+        text = [None, "", "3", "31", "a31", "3.14", "2024-01-01", "x 2024-01-01T", "Éa", "éA", "ab", "true", "-5", "1e3", " 3 "]
+        nums = [None, 0, 1, 3, 31, 314, -5, 1000, 20240101]
+        cols = [("string", text, None),
+                ("categorical", [None] + list(range(len(text) - 1)), text[1:]),
+                ("int64", nums, None),
+                ("float64", [None, nan, inf, -inf, -0.0, 3.0, 3.1, 3.14159, 31.0, 31.4, -5.0, 1000.0], None),
+                ("date", [None, 19722, 19723, 19724, 3, 31], None),
+                ("datetime", [None, 1704067200000, 1704067200000 - 1, 1704153600000, 31], None),
+                ("bool", [None, True, False], None),
+                ("duration", nums, None)]
+        n = 720
+        out = {}
+        for c, (lt, vals, levels) in enumerate(cols):
+            info = column_info(lt, lt, lt, True)
+            if lt == "datetime":
+                info["unit"] = "ms"
+            # each value of a column is on rows where the other columns are different
+            out[c] = ec.PyCol(info, [vals[mix(r, c) % len(vals)] for r in range(n)], levels)
+        return n, out
+
+    def check_subsets(self, n, cols, specs):
+        """All (old, new) pairs of (filters, search). Returns the number of pairs that narrow."""
+        rows = []
+        for fs, s in specs:
+            pred = py_predicate(cols, fs, s, {c: x for c, x in cols.items() if x.info["logical_type"] not in ("bool", "duration")})
+            rows.append({r for r in range(n) if pred(r)})
+        got = 0
+        for (of, os_), old in zip(specs, rows):
+            for (nf, ns), new in zip(specs, rows):
+                if narrows(of, os_, nf, ns):
+                    got += 1
+                    if not new <= old:
+                        self.fail(f"not a subset: {of} {os_} -> {nf} {ns}")
+        return got
+
+    def test_a_narrower_search_is_a_subset(self):
+        n, cols = self.table()
+        texts = ["", " ", "-", "3", " 3", "3 ", "3a", "31", "31.", "3.", "3.0", "3.1", "3.14", ".1", "1", "a31", "-5", "+3", "1e", "1e3", "e3", "e",
+                 "2024", "2024-01-0", "2024-01-01", " 2024-01-01", "2024-01-01T", "2024-01-011", "2024-02-31", "É", "é", "éa", "ÉA", "a", "A", "ab",
+                 "true", "Infinity", "nan"]
+        got = self.check_subsets(n, cols, [([], {"text": t, "case_sensitive": cs}) for t in texts for cs in (False, True)])
+        self.assertGreater(got, 100, "the common cases still narrow")
+
+    def test_a_narrower_filter_is_a_subset(self):
+        n, cols = self.table()
+        fs = [{"col": 0, "op": op, "text": t, "case_sensitive": cs} for op in ("contains", "starts_with", "equals", "regex")
+              for t in ("", "3", "31", "a", "É", "éa", "[^a]") for cs in (False, True)]
+        fs += [{"col": 1, "op": "contains", "text": t} for t in ("3", "31")]
+        fs += [dict({"col": c, "op": "range", "include_missing": m}, **b) for c in (2, 3, 4, 7) for m in (False, True)
+               for b in ({}, {"min": 3}, {"min": "3.5"}, {"max": 31}, {"min": 3, "max": 31}, {"min": "-Infinity"}, {"max": "Infinity"})]
+        fs += [{"col": c, "op": "in", "values": v} for c in (0, 2, 3, 6) for v in ([], [None], [3], ["3"], ["3", None], [3, 31], [0], [1], [False], [True], [True, False])]
+        fs += [{"col": c, "op": op} for c in range(8) for op in ("is_missing", "not_missing")]
+        fs += [{"col": 6, "op": op} for op in ("is_true", "is_false")]
+        got = self.check_subsets(n, cols, [([f], None) for f in fs])
+        self.assertGreater(got, len(fs), "more than each filter with itself")
 
 
 # ---- jobs --------------------------------------------------------------------------------------------

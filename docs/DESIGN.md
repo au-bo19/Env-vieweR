@@ -298,7 +298,7 @@ The engine is in `agents/python/varpane_agent/engine/` and in `Engine.jl`, `Jobs
 - `idx`: the filtered row numbers as Int32, in the order of `perm`. Thus a new filter does not cause a new sort.
 - A page is `visible[row_start : row_start + count]`, taken from each visible column.
 - The cost is 4 bytes per row for each index array. Thus a sorted view of 30 million rows uses 120 MB.
-- `view_version` increases each time the visible rows change. Each page carries the version of its rows. The grid discards tiles of an earlier version.
+- `view_version` increases each time the visible rows change. The agent takes the next version at the moment of the change, not at the start of a job, so versions never go down. Each page carries the version of its rows. The grid discards tiles of an earlier version.
 
 **Cost model and budgets.** The engine does a check before each operation that touches all rows.
 
@@ -333,7 +333,7 @@ Some sorts have no early first screen: sorts with missing values first, a second
 
 - Filter types: a numeric or date range `{col, min, max, include_missing}`, a set of values `{col, values}` for categoricals, text `{col, op: contains | starts_with | equals | regex, case_sensitive}`, missing or not missing, and booleans. Filters on different columns combine with AND, as in RStudio.
 - The engine uses vectorized code: numpy, polars and `pyarrow.compute` (in slices of 2 million rows), with a Python loop for the other cases. In Julia, it uses broadcasts over typed vectors, in chunks across threads.
-- Narrower filters: when a new filter only makes the previous filter narrower (more characters in "contains", or a smaller range), the engine examines only the rows of the current `idx`.
+- Narrower filters: when a new filter only makes the previous filter narrower (more characters in "contains", or a smaller range), the engine examines only the rows of the current `idx`. A longer search text also makes the search narrower, but not when the new text is a number or a date: number and date columns match by value, so "31" finds rows that "3" did not find.
 - Regular expressions: Arrow and polars columns use engines with linear time (RE2 and the Rust `regex` crate). Julia uses PCRE with a match limit. Python `object` columns use `re` row by row, in slices, with a check for Cancel between the slices.
 - The grid waits 150 ms after the last key in a filter box. Then it cancels the previous request and sends the new filter.
 

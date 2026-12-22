@@ -10,6 +10,7 @@ in test_kernel_faults.py.
 6. A busy session: the job stops and continues. The command of the user does not become slower.
 7. Warnings in a job stay silent.
 8. A regex that takes a long time (Python re, catastrophic backtracking) is cancelled between chunks.
+9. A new sort or filter replaces a running job: the view versions never go down, also if the old job ends late.
 """
 
 import gc
@@ -31,7 +32,8 @@ HAS = {m: importlib.util.find_spec(m) is not None for m in ("numpy", "pandas", "
 from fake_extension import FakeExtension  # noqa: E402
 from varpane_agent import _quiet_warnings, config  # noqa: E402
 from varpane_agent.agent import Agent  # noqa: E402
-from varpane_agent.engine import cost, jobs  # noqa: E402
+from varpane_agent.deferred import DEFERRED, ReqCtx  # noqa: E402
+from varpane_agent.engine import cost, jobs, viewjobs  # noqa: E402
 from varpane_agent.service import Service  # noqa: E402
 
 if HAS["numpy"]:
@@ -386,6 +388,184 @@ class Faults(unittest.TestCase):
             if HAS["pyarrow"]:
                 sys.modules["pyarrow"] = saved
         self.assertIsNone(self.req("list_variables", {})[1])
+
+
+class Gated:
+    """A request on the Service whose job stops at two points until the test opens them: before its first chunk
+    (`begin`), and immediately after its first screen (`rest`, where a cancel cannot stop it)."""
+
+    def __init__(self, service, method, params, begin_open=False):
+        self.begin, self.rest, self.first, self.replied = (threading.Event() for _ in range(4))
+        if begin_open:
+            self.begin.set()
+        self.result = self.error = None
+        service.busy_check = lambda: not self.begin.wait(30)
+        service.ctx = ReqCtx(1, self._reply, self._progress)
+        assert service.handle(method, params) is DEFERRED
+
+    def _reply(self, result=None, error=None, parts=None):
+        self.result, self.error = result, error
+        self.replied.set()
+
+    def _progress(self, done, total, phase):
+        if phase == "first_screen":
+            self.first.set()
+            self.rest.wait(30)
+
+    def open(self):
+        self.begin.set()
+        self.rest.set()
+
+
+@unittest.skipUnless(HAS["numpy"], "numpy is not installed")
+class ReplacedJobs(unittest.TestCase):
+    """9. Job A shows its first screen, then job B replaces it. The gates give the order of all steps."""
+    N = 20_000
+
+    def setUp(self):
+        cost.reset()
+        self.a = np.random.default_rng(3).random(self.N)
+        self.service = Service(lambda: {"a": self.a})
+        self.vid = self.service.handle("open_view", {"path": [{"name": "a"}]})[0]["view_id"]
+        self.view = self.service.views.views[self.vid]
+        self.gated = []
+        self.versions = [1]  # as the client sees them, in results and pages
+
+    def tearDown(self):
+        for g in self.gated:
+            g.open()
+
+    def start(self, method, begin_open=False, **params):
+        g = Gated(self.service, method, dict(params, view_id=self.vid), begin_open)
+        self.gated.append(g)
+        return g
+
+    def sort(self, desc, **kw):
+        return self.start("set_sort", keys=[{"col": 0, "desc": desc, "nulls_last": True}], **kw)
+
+    def wait(self, event):
+        self.assertTrue(event.wait(30), "timeout")
+
+    def page(self):
+        """The first 5 rows. The grid discards a page with a lower version than it saw before."""
+        self.service.ctx = ReqCtx(2)
+        h, parts = self.service.handle("get_page", {"view_id": self.vid, "row_start": 0, "row_count": 5, "columns": [0]})
+        self.versions.append(h["view_version"])
+        self.assertEqual(self.versions, sorted(self.versions), "the versions never go down")
+        if "row_ids" not in h:
+            return h, list(range(5))
+        ref = h["row_ids"]["values"]
+        data = b"".join(bytes(p) for p in parts)[ref["offset"]:ref["offset"] + ref["length"]]
+        return h, np.frombuffer(data, dtype="<i4").tolist()
+
+    def finish(self, b, rows):
+        """B completes: its result and the pages after it agree."""
+        b.open()
+        self.wait(b.replied)
+        self.assertIsNone(b.error)
+        self.versions.append(b.result["view_version"])
+        h, got = self.page()
+        self.assertEqual(h["view_version"], b.result["view_version"])
+        self.assertEqual(h["nrows_visible"], b.result["nrows_visible"])
+        self.assertEqual(got, rows)
+
+    def cases(self):
+        """(name, how to start job B, the first rows after it)"""
+        a = self.a
+        yield "sort", lambda: self.sort(True), np.argsort(-a)[:5].tolist()
+        yield "clear the sort", lambda: self.start("set_sort", keys=[]), list(range(5))
+        yield ("filter", lambda: self.start("set_filter", filters=[{"col": 0, "op": "range", "max": 0.5}]),
+               np.flatnonzero(a <= 0.5)[:5].tolist())
+
+    def replace(self, start_b):
+        self.setUp()
+        a = self.sort(False, begin_open=True)
+        self.wait(a.first)
+        h, rows = self.page()
+        self.assertEqual(rows, np.argsort(self.a)[:5].tolist())
+        self.assertGreater(h["view_version"], 1)
+        return a, start_b()
+
+    def end(self, a):
+        a.open()
+        self.wait(a.replied)
+        self.assertEqual(a.error.code, "CANCELLED")
+
+    def test_the_old_rows_come_back_when_the_new_job_starts(self):
+        a, b = self.replace(lambda: self.sort(True))
+        shown = self.versions[-1]
+        h, rows = self.page()
+        self.assertGreater(h["view_version"], shown)
+        self.assertEqual(rows, list(range(5)))
+        self.end(a)
+        self.finish(b, np.argsort(-self.a)[:5].tolist())
+
+    def test_old_job_ends_before_the_new_one_commits(self):
+        for name, start_b, rows in self.cases():
+            with self.subTest(b=name):
+                a, b = self.replace(start_b)
+                self.end(a)
+                self.page()
+                if name == "sort":
+                    b.begin.set()
+                    self.wait(b.first)
+                    self.assertEqual(self.page()[1], rows)
+                self.finish(b, rows)
+
+    def test_old_job_ends_during_the_first_screen_of_the_new_one(self):
+        a, b = self.replace(lambda: self.sort(True))
+        rows = np.argsort(-self.a)[:5].tolist()
+        shown = self.versions[-1]
+        b.begin.set()
+        self.wait(b.first)
+        h, got = self.page()
+        self.assertEqual(got, rows)
+        self.assertGreater(h["view_version"], shown, "different rows, a different version")
+        self.end(a)
+        self.assertEqual(self.page()[1], rows)
+        self.finish(b, rows)
+
+    def test_old_job_ends_after_the_new_one_commits(self):
+        for name, start_b, rows in self.cases():
+            with self.subTest(b=name):
+                a, b = self.replace(start_b)
+                self.finish(b, rows)
+                state = self.view.state
+                self.end(a)
+                self.assertIs(self.view.state, state, "the old job changes nothing")
+                self.assertEqual(self.page()[0]["view_version"], b.result["view_version"])
+
+    def test_cancel_then_a_new_sort_before_the_revert(self):
+        # The grid sends the cancel first, then the new request.
+        a = self.sort(False, begin_open=True)
+        self.wait(a.first)
+        self.page()
+        self.view.job.cancel()
+        b = self.sort(True)
+        self.end(a)
+        self.page()
+        self.finish(b, np.argsort(-self.a)[:5].tolist())
+
+    def test_a_filter_that_commits_while_a_sort_starts_is_not_lost(self):
+        a = self.start("set_filter", filters=[{"col": 0, "op": "range", "max": 0.5}])
+        real = viewjobs.engine_columns
+
+        def engine_columns(*args):  # the sort reads its columns, and the filter completes in the meantime
+            a.open()
+            self.wait(a.replied)
+            return real(*args)
+
+        viewjobs.engine_columns = engine_columns
+        try:
+            b = self.sort(True)
+        finally:
+            viewjobs.engine_columns = real
+        self.assertIsNone(a.error)
+        self.versions.append(a.result["view_version"])
+        order = np.argsort(-self.a)
+        self.finish(b, order[self.a[order] <= 0.5][:5].tolist())
+        self.assertGreater(b.result["view_version"], a.result["view_version"])
+        self.assertEqual(b.result["nrows_visible"], a.result["nrows_visible"])
 
 
 if __name__ == "__main__":

@@ -41,6 +41,7 @@ export async function runIntegrationCheck(api: VarPaneApi, outPath: string, acti
   if (process.env.VARPANE_INTEGRATION_SUITE === 'jl') return runJlGridSuite(api, outPath);
   if (process.env.VARPANE_INTEGRATION_SUITE === 'jlcheck') return runJlOnly(api, outPath);
   if (process.env.VARPANE_INTEGRATION_SUITE === 'nb') return runNbSuite(api, outPath);
+  if (process.env.VARPANE_INTEGRATION_SUITE === 'settings') return runSettingsSuite(api, outPath);
   if (process.env.VARPANE_INTEGRATION_SUITE === 'sortmock') return runSortMockOnly(api, outPath);
   if (process.env.VARPANE_INTEGRATION_SUITE === 'sort') return runSortBenchSuite(api, outPath);
   if (process.env.VARPANE_INTEGRATION_SUITE === 'soak') return finish(outPath, await runSoak(api, outPath, REPO));
@@ -55,6 +56,8 @@ export async function runIntegrationCheck(api: VarPaneApi, outPath: string, acti
   try {
     res.activationMs = Math.round(performance.now() - activationStart);
     check('extension host process.env has VARPANE_IPC', process.env.VARPANE_IPC === api.env.vars.VARPANE_IPC);
+
+    check('envViewer.disconnectedGraceSeconds of the profile applies (1 s)', api.registry.graceMs === 1000, { graceMs: api.registry.graceMs });
 
     // A new terminal gets VARPANE_* through environmentVariableCollection.
     const envFile = path.join(os.tmpdir(), `varpane-int-${process.pid}.json`);
@@ -242,6 +245,31 @@ async function runSortBenchSuite(api: VarPaneApi, outPath: string): Promise<void
     res.error = errors.join('\n');
     api.log.error(`sort benchmark: ${res.error as string}`);
   }
+  await finish(outPath, res);
+}
+
+/** The settings of the profile that run.mjs writes for this suite (node test/integration/run.mjs --suite settings). */
+async function runSettingsSuite(api: VarPaneApi, outPath: string): Promise<void> {
+  const res: Record<string, unknown> = { vscode: vscode.version, platform: process.platform, startedAt: new Date().toISOString() };
+  const checks: { name: string; ok: boolean; detail?: unknown }[] = [];
+  const check = (name: string, ok: boolean, detail?: unknown) => {
+    checks.push({ name, ok, detail });
+    api.log.info(`${ok ? 'PASS' : 'FAIL'} ${name}`);
+  };
+  const vars = api.env.vars;
+  const tokenInHost = () => Object.values(process.env).includes(vars.VARPANE_TOKEN);
+  try {
+    check('injectProcessEnv off: the token is not in the process.env of the extension host', !tokenInHost());
+    check('disconnectedGraceSeconds applies', api.registry.graceMs === 7000, { graceMs: api.registry.graceMs });
+    check('the budget settings apply', vars.VARPANE_MEMORY_RESERVE_MB === '4096' && vars.VARPANE_TOO_SLOW_S === '90');
+    await vscode.workspace.getConfiguration('envViewer').update('memoryReserveMB', 2048, vscode.ConfigurationTarget.Global);
+    check('a change of a budget setting applies to new sessions', await until(() => vars.VARPANE_MEMORY_RESERVE_MB === '2048', 5000));
+    check('the token is still not in process.env after the change', !tokenInHost());
+  } catch (e) {
+    check('no exception', false, (e as Error).stack ?? String(e));
+  }
+  res.checks = checks;
+  res.ok = checks.every((c) => c.ok);
   await finish(outPath, res);
 }
 

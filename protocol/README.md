@@ -62,9 +62,9 @@ The shapes of the requests, results and events are the interfaces in `types.ts`.
 - **`view_version`.** This value increases by one each time the rows of a view change:
   - at the **first screen** of a sort, when the agent can already reply to pages for the first rows of the new order (at that time, it sends `progress {phase: "first_screen"}`);
   - at the **completion** of a sort or filter, if it had no first screen;
-  - at a **revert**, when a job that showed a first screen is cancelled or fails, and the view goes back to its previous rows.
+  - at a **revert**, when a job that showed a first screen is cancelled or fails, and the view goes back to its previous rows. When a new `set_sort` or `set_filter` replaces that job, the revert comes before the first change of the new job, also if the old job ends later.
 
-  Each page carries the version that made its rows. A `set_sort` or `set_filter` result carries the version of its completed rows. **A client shows the highest version that it received in a result or a page. It discards tiles of lower versions.**
+  The version of a view never goes down, and the agent never uses a version again for different rows. Each page carries the version that made its rows. A `set_sort` or `set_filter` result carries the version of its completed rows. **A client shows the highest version that it received in a result or a page. It discards tiles of lower versions.**
 - **Repeat to confirm.** If the estimated time of a job is more than 30 s, the agent does not start the job. It replies with `TOO_SLOW {estimated_ms}`. **If the same request comes again on the same view within 60 s** (the same `keys`, or the same `filters` and `search`), this is the confirmation of the user. The agent then starts the job.
 
 Other rules:

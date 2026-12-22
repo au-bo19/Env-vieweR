@@ -11,7 +11,7 @@ import path from 'node:path';
 import { CATEGORIES, cell, levelsOf, mix, refTableOf, sfTable, standardTable, SF_ROWS } from '../../../agents/mock/table.ts';
 import type { Filter, SortKey } from '../../types.ts';
 import { MAX_CELL_BYTES } from '../../types.ts';
-import { refProfile, refVisible, type SearchSpec } from './reference-engine.ts';
+import { parseDateQuery, refProfile, refVisible, type SearchSpec } from './reference-engine.ts';
 
 const NROWS = 30_000_000;
 const NCOLS = 30;
@@ -384,6 +384,35 @@ for (const [name, search, needs] of [
 ] as [string, SearchSpec, string[] | undefined][]) {
   const rows = refVisible(SF_REF, [], [], search);
   const c: { name: string; needs?: string[]; steps: object[] } = { name: `sf: search ${name}`, steps: [openSf, filterStep([], 2, rows.length, search), ...pagesOf(rows, [0, 1, 4]), closeSf] };
+  if (needs) c.needs = needs;
+  sfCases.push(c);
+}
+// A search that the user types gradually: each step must be equal to the direct search. Numbers and dates match
+// by value, so a longer text can find rows that the shorter text did not find. Plain text only gets narrower.
+// The first date that is in d but not in ts: this case needs no time zones.
+const dayOnly = SF_REF.columns[8]!.value;
+const plainDate = Array.from({ length: SF_ROWS }, (_, r) => dayOnly(r)).filter((d) => d !== null)
+  .map((d) => new Date((d as number) * 86_400_000).toISOString().slice(0, 10))
+  .find((text) => /^\d{4}-/.test(text) && refVisible(SF_REF, [], [], { text }).every((r) => dayOnly(r) === parseDateQuery(text)))!;
+for (const [name, texts, needs] of [
+  ['a number', ['3', '31', '31.'], undefined],
+  ['a number with decimals', ['3', '3.', '3.1', '3.14'], undefined],
+  ['a negative number', ['-', '-5', '-50'], undefined],
+  ['a date', [plainDate.slice(0, 7), plainDate.slice(0, 9), plainDate], undefined],
+  ["a date, in the column's zone", ['2020-02', '2020-02-2', '2020-02-29'], ['tz']],
+  ['plain text', ['é', 'éc', 'éclair'], undefined],
+] as [string, string[], string[] | undefined][]) {
+  const steps: object[] = [openSf];
+  let v = 1;
+  const add = (search?: SearchSpec) => {
+    const rows = refVisible(SF_REF, [], [], search);
+    steps.push(filterStep([], ++v, rows.length, search), ...(search ? pagesOf(rows, [0, 4]) : []));
+  };
+  for (const text of texts) add({ text });
+  add();
+  add({ text: texts.at(-1)! }); // directly
+  steps.push(closeSf);
+  const c: { name: string; needs?: string[]; steps: object[] } = { name: `sf: search typed gradually, then directly: ${name}`, steps };
   if (needs) c.needs = needs;
   sfCases.push(c);
 }

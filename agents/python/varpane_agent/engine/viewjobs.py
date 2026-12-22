@@ -4,9 +4,12 @@ The worker thread validates the request, reads the engine columns while the sess
 memory budget, and starts a job. The request stays in progress until the job replies to it.
 
 - One job for each view: a new set_sort or set_filter cancels the running job, which replies with CANCELLED.
-- A sort shows its first screen (top-k) at version V+1 while the full sort runs. The pages for the rows
-  after it wait for the job. The result carries V+1. If the job is cancelled or fails after its first
-  screen, the view goes back to its old rows at V+2.
+- A sort shows its first screen (top-k) at a new version while the full sort runs. The pages for the rows
+  after it wait for the job. The result carries the same version. If the job is cancelled or fails after its
+  first screen, the view goes back to its old rows at a new version.
+- A newer job reverts the first screen of the job that it replaces when it starts (begin_job). The old job can
+  end much later (a polars sort does not stop), and then it changes nothing.
+- View.new_version() gives each version at the moment when the rows change, so versions never go down.
 - A filter examines only the current visible rows when the new set only makes the old set narrower.
 - A MemoryError in a job becomes TOO_LARGE (the safety net for the limits that the budget cannot see).
 - One assignment replaces the state of the view (ViewState), so that pages always read a consistent state.
@@ -57,13 +60,13 @@ class ViewState:
     def nvisible(self) -> int:
         return len(self.idx) if self.idx is not None else (self.count if self.mask is not None else self.nrows)
 
-    def bumped(self, version: int) -> "ViewState":
-        s = ViewState(version, self.nrows, self.keys, self.perm, self.filters, self.search, self.mask, self.count, self.idx)
-        return s
+    def at(self, version: int) -> "ViewState":
+        """The same content at a different version."""
+        return ViewState(version, self.nrows, self.keys, self.perm, self.filters, self.search, self.mask, self.count, self.idx)
 
 
 class ViewJob(Job):
-    """The sort or filter of a view: its first screen and the requests that wait for it."""
+    """The sort or filter of a view: its first screen and the requests that wait for it (View.lock guards them)."""
 
     def __init__(self, kind: str, busy_check: Callable[[], bool], progress: Callable[[int, int, str], None]) -> None:
         super().__init__(kind, busy_check, progress)
@@ -224,27 +227,54 @@ def _visible_fn(mask: Any) -> Optional[Callable[[int, int], Any]]:
     return lambda a, b: np.unpackbits(mask[a >> 3:(b + 7) >> 3], bitorder="little")[: b - a].astype(bool)
 
 
+def _revert(view: Any, job: ViewJob) -> None:
+    """Removes the first screen of a job: the old rows come back at a new version (with View.lock held)."""
+    if job.first is not None:
+        job.first = None
+        view.state = view.state.at(view.new_version())
+
+
+def begin_job(view: Any, job: ViewJob) -> ViewState:
+    """Makes `job` the job of the view, in place of the running one. Returns the state that the job starts from:
+    after this, only `job` can change it."""
+    with view.lock:
+        old = view.job
+        if old is not None:
+            old.cancel("Replaced by a newer request.")
+            _revert(view, old)
+        view.job = job
+        return view.state
+
+
+def _show_first(view: Any, job: ViewJob, rows: Any) -> None:
+    with view.lock:
+        if job.cancelled:  # a newer job can be the job of the view now
+            raise Cancelled(job.reason)
+        job.first_version = view.new_version()
+        job.first = rows
+
+
 def _finish(view: Any, job: ViewJob, ctx: Any, result: Any, err: Optional[BaseException], est_bytes: int, verb: str) -> None:
     """Commits or reverts, replies to the request, and releases the requests that wait for the job."""
-    if job.cancelled and err is None:
-        err = Cancelled(job.reason)
-    if err is None:
-        view.state = result
-    elif job.first is not None:
-        view.state = view.state.bumped(job.first_version + 1)  # revert, with a new version
+    with view.lock:
+        if job.cancelled and err is None:
+            err = Cancelled(job.reason)
+        if err is None:
+            result = view.state = result.at(job.first_version if job.first is not None else view.new_version())
+            job.first = None
+        else:
+            _revert(view, job)
+        if view.job is job:
+            view.job = None
+        waiting, job.waiting = job.waiting, []
     if isinstance(err, MemoryError):
         gc.collect()
         err = cost.out_of_memory(max(est_bytes, 1), verb)
         log.warn(f"{job.kind} on {view.id}: MemoryError, answered TOO_LARGE")
-    job.first = None
-    if view.job is job:
-        view.job = None
-    waiting, job.waiting = job.waiting, []
     for wctx, fn in waiting:
         wctx.later(fn)
     if err is None:
-        st = view.state
-        ctx.reply(result={"view_version": st.version, "nrows_visible": st.nvisible, "nrows_total": st.nrows})
+        ctx.reply(result={"view_version": result.version, "nrows_visible": result.nvisible, "nrows_total": result.nrows})
     elif isinstance(err, Cancelled):
         ctx.reply(error=ProtoError("CANCELLED", "Cancelled."))
     elif isinstance(err, ProtoError):
@@ -255,26 +285,23 @@ def _finish(view: Any, job: ViewJob, ctx: Any, result: Any, err: Optional[BaseEx
 
 
 def start_sort(view: Any, obj: Any, keys: List[Tuple[int, bool, bool]], raw_keys: Any, ctx: Any, busy_check: Callable[[], bool]) -> "ViewJob":
-    st: ViewState = view.state
-    n = st.nrows
+    n = view.state.nrows
     key = request_key("sort", raw_keys)
     confirmed = view.conf.confirmed(key)
     cols = engine_columns(view, obj, [k[0] for k in keys]) if keys else {}
     est = sort_bytes([cols[k[0]] for k in keys], n, view, keys) + int(cost.KEPT["sort"] * n) if keys else 0
     if keys:
         cost.check_memory(est, "Sorting")
-    if view.job is not None:
-        view.job.cancel("Replaced by a newer request.")
     job = ViewJob("sort", busy_check, ctx.progress)
-    view.job = job
+    st = begin_job(view, job)
 
-    def body(job: ViewJob) -> ViewState:
+    def body(job: ViewJob) -> ViewState:  # its version is 0: _finish gives the real one
         t0 = time.monotonic()
         if not keys:
             idx = None
             if st.mask is not None:
                 idx = rows_of_mask(job, st.mask, st.count, n) if np_mod() is not None else st.idx
-            return ViewState(st.version + 1, n, [], None, st.filters, st.search, st.mask, st.count, idx)
+            return ViewState(0, n, [], None, st.filters, st.search, st.mask, st.count, idx)
         conv_cache: Dict[int, ECol] = {}
 
         def convert(col: ECol) -> ECol:
@@ -306,15 +333,14 @@ def start_sort(view: Any, obj: Any, keys: List[Tuple[int, bool, bool]], raw_keys
             if n > 4 * FIRST_SCREEN:
                 fs = top_k(job, specs, _visible_fn(st.mask), FIRST_SCREEN, convert)
             if fs is not None:
-                job.first_version = st.version + 1
-                job.first = fs
+                _show_first(view, job, fs)
                 ctx.progress(len(fs), st.nvisible, "first_screen")
             perm = order(job, specs, None, convert)
         idx = None
         if st.mask is not None:
             idx = visible_rows(job, st.mask, st.count, perm, n) if np_mod() is not None else array("i", [r for r in perm if st.mask[r]])
         cost.observe(kind, n, time.monotonic() - t0 - job.paused_s)
-        return ViewState(st.version + 1, n, [{"col": c, "desc": d, "nulls_last": nl} for c, d, nl in keys], perm,
+        return ViewState(0, n, [{"col": c, "desc": d, "nulls_last": nl} for c, d, nl in keys], perm,
                          st.filters, st.search, st.mask, st.count, idx)
 
     run_job(job, body, lambda r, e: _finish(view, job, ctx, r, e, est, "Sorting"))
@@ -330,8 +356,7 @@ def _py_sort(job: Job, specs: Sequence[Spec], n: int) -> Any:
 
 def start_filter(view: Any, obj: Any, filters: List[Dict[str, Any]], search: Optional[Dict[str, Any]], ctx: Any,
                  busy_check: Callable[[], bool]) -> "ViewJob":
-    st: ViewState = view.state
-    n = st.nrows
+    n = view.state.nrows
     infos = view.source.columns
     if search is not None and not search.get("text"):
         search = None
@@ -347,16 +372,14 @@ def start_filter(view: Any, obj: Any, filters: List[Dict[str, Any]], search: Opt
     cost.check_memory(est, "Filtering")
     key = request_key("filter", filters, search)
     confirmed = view.conf.confirmed(key)
-    if view.job is not None:
-        view.job.cancel("Replaced by a newer request.")
     job = ViewJob("filter", busy_check, ctx.progress)
-    view.job = job
+    st = begin_job(view, job)
     phase = "search" if search and not filters else "filter"
 
-    def body(job: ViewJob) -> ViewState:
+    def body(job: ViewJob) -> ViewState:  # its version is 0: _finish gives the real one
         t0 = time.monotonic()
         if not filters and not search:
-            return ViewState(st.version + 1, n, st.keys, st.perm, [], None, None, None, None)
+            return ViewState(0, n, st.keys, st.perm, [], None, None, None, None)
         python = np_mod() is None or any(isinstance(c, PyCol) for c in cols.values())
         ecols = dict(cols)
         for c, col in cols.items():
@@ -384,12 +407,12 @@ def start_filter(view: Any, obj: Any, filters: List[Dict[str, Any]], search: Opt
                 # With numpy, the mask is always packed bits (sorts use it again).
                 bits = np.packbits(np.frombuffer(bytes(mask), dtype=np.uint8).astype(bool), bitorder="little")
                 idx = visible_rows(job, bits, len(rows), st.perm, n)
-                return ViewState(st.version + 1, n, st.keys, st.perm, filters, search, bits, len(rows), idx)
+                return ViewState(0, n, st.keys, st.perm, filters, search, bits, len(rows), idx)
             if st.perm is not None:
                 idx = array("i", [r for r in st.perm if mask[r]])
             else:
                 idx = array("i", rows)
-            return ViewState(st.version + 1, n, st.keys, st.perm, filters, search, mask, len(idx), idx)
+            return ViewState(0, n, st.keys, st.perm, filters, search, mask, len(idx), idx)
         plan = compile_plan({c: ecols[c] for c in fcols}, filters, search, {c: ecols[c] for c in scols})
         rows = None
         if st.mask is not None and narrows(st.filters, st.search, filters, search):
@@ -397,7 +420,7 @@ def start_filter(view: Any, obj: Any, filters: List[Dict[str, Any]], search: Opt
         mask, count = evaluate(job, plan, n, rows, phase)
         idx = visible_rows(job, mask, count, st.perm, n)
         cost.observe("filter_num", n if rows is None else len(rows), time.monotonic() - t0 - job.paused_s)
-        return ViewState(st.version + 1, n, st.keys, st.perm, filters, search, mask, count, idx)
+        return ViewState(0, n, st.keys, st.perm, filters, search, mask, count, idx)
 
     run_job(job, body, lambda r, e: _finish(view, job, ctx, r, e, est, "Filtering"))
     return job
