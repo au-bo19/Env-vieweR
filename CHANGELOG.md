@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.4 (preview), 2026-12-25
+
+### Changed
+
+- The descriptions of the settings are clearer. They say what each setting does and when a change applies.
+- Messages are easier to read. For example, a refused sort now shows "Sorting needs about 480 MB, but only 300 MB is available."
+- If Env vieweR has no access to Jupyter kernels, the message now says how to give access.
+- The user guide uses plainer words.
+
 ## 0.1.3 (preview), 2026-12-22
 
 ### Added
