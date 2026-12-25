@@ -30,7 +30,7 @@ def error_code(frame):
 
 class QualifiedTypeNames(unittest.TestCase):
     """The agent knows library types by `module.QualName`. A new version of Python or of a library can move a type to a
-    private module (pathlib._local in Python 3.13): a real object of each entry shows such a change."""
+    private module (pathlib._local in Python 3.13). A real object of each entry shows such a change."""
 
     def test_the_value_types(self):
         import datetime
@@ -156,7 +156,7 @@ class AgentTest(unittest.TestCase):
         orig = self.service.m_list_variables
 
         def slow(p):
-            self.busy = True  # the user pushed Enter while the agent read
+            self.busy = True  # the user clicked Enter while the agent read
             return orig(p)
 
         self.service.m_list_variables = slow
@@ -227,8 +227,8 @@ class AgentTest(unittest.TestCase):
         self.assertEqual(ev["params"], {"view_id": vid, "reason": "removed"})
 
     def test_a_refused_request_does_not_keep_the_table_alive(self):
-        # Before, the ProtoError that the worker kept held its traceback, a cycle through the frames of the
-        # handler and their locals (the table): the table stayed alive until the cycle collector ran.
+        # Before, the worker kept a ProtoError with its traceback, which made a cycle through the frames of the handler
+        # and their locals (the table). The table stayed alive until the cycle collector ran.
         import gc
         import weakref
         vid = result(self.s.request("open_view", {"path": [{"name": "big"}]}))["view_id"]
@@ -285,7 +285,7 @@ class AgentTest(unittest.TestCase):
         orig = getattr(self.service, name)
 
         def handler(p):
-            delattr(self.service, name)  # one time
+            delattr(self.service, name)  # once
             out = orig(p)
             then(out)
             return out
@@ -333,7 +333,7 @@ class AgentTest(unittest.TestCase):
             ("open_view", {"path": [{"index": 0}]}),
             ("get_cell", {"view_id": 3, "row": 0, "col": 0, "max_bytes": 1}),
             ("cancel", {"id": 0}),
-            # The four methods exist. Incorrect params are BAD_REQUEST
+            # The four methods exist. Wrong params are BAD_REQUEST
             ("set_sort", {"view_id": 3, "keys": []}),
             ("set_filter", {"view_id": 3, "filters": []}),
             ("column_profile", {"view_id": 3, "col": 0, "kind": "range"}),

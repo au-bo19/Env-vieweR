@@ -40,8 +40,8 @@ const webview = {
 };
 
 const builds = [
-  // VARPANE_DEV: false in the release build. Thus the release build does not contain the mock and benchmark
-  // commands and the integration suites (src/extension.ts).
+  // VARPANE_DEV: false in the release build. So the release build does not contain the mock and benchmark commands and
+  // the integration suites (src/extension.ts).
   { ...common, entryPoints: ['src/extension.ts'], outfile: 'dist/extension.js', external: ['vscode'], define: { VARPANE_DEV: production && !devHooks ? 'false' : 'true' } },
   { ...common, entryPoints: ['agents/mock/main.ts'], outfile: 'dist/mock-agent.js' },
 ];

@@ -1,5 +1,5 @@
 """
-The Env vieweR agent for Julia sessions (standard library only. Refer to docs/DESIGN.md).
+The Env vieweR agent for Julia sessions (standard library only. See docs/DESIGN.md).
 
 agents/julia/bootstrap.jl loads it from the startup.jl line that "Env vieweR: Enable for Julia" adds.
 It never imports a data package: it uses DataFrames, Tables, CategoricalArrays, PooledArrays, Arrow and

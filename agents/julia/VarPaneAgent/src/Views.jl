@@ -1,23 +1,22 @@
 # Open table views: get_page, get_cell, close_view, and the stale state (view_stale).
 #
-# The view holds a mutable value (DataFrame, Vector) of a variable or of a container through a WeakRef, so that
-# Julia can free a frame that the user deletes or gives a new value, also while its tab is open. The view holds
-# immutable and derived values through a strong reference. The Source also holds no reference to the table.
+# The view holds a mutable value (DataFrame, Vector) of a variable or of a container through a WeakRef. So Julia can
+# free a frame that the user deletes or reassigns, even while its tab is open. The view holds immutable and derived
+# values through a strong reference. The Source also holds no reference to the table.
 #
 # The stale state (checked at idle events, and before the first page of each generation):
-# - the object was collected                   -> "removed", requests get STALE;
-# - the same object, a new shape or new element types -> "shape_changed", requests get STALE;
-# - the path now gives a different object      -> "data_changed". Pages continue to come from the old object.
+# - the object was collected                   -> "removed", requests get STALE.
+# - the same object, a new shape or new element types -> "shape_changed", requests get STALE.
+# - the path now gives another object      -> "data_changed". Pages continue to come from the old object.
 # Julia frees objects at the GC, not at a new binding: `df = nothing` first gives data_changed, then removed after a GC.
-# For a table in a container (d["train"], obj.df) the path tells more than the old object: "data_changed" when it
-# gives a different table, also if the old one was collected, and "removed" when it gives no table.
-# A derived value (a column of a table, lookup in Paths.jl) can be a new object at each lookup: only its shape is
-# compared.
+# For a table in a container (d["train"], obj.df) the path tells more than the old object: "data_changed" when it gives
+# another table, even if the old one was collected, and "removed" when it gives no table. A derived value (a column of a
+# table, lookup in Paths.jl) can be a new object at each lookup: only its shape is compared.
 #
-# A view also has a sort and a filter. Its ViewState holds the visible rows (idx, else perm, else all rows). One
-# atomic assignment replaces it, so that a page always reads a consistent state. While a sort job shows its first
-# screen, the pages of the first rows come from it at the provisional version, and the pages after it wait for the job.
-# A command can change values in place. The filter then runs again in the next sort, not after each command.
+# A view also has a sort and a filter. Its ViewState holds the visible rows (idx, else perm, else all rows). One atomic
+# assignment replaces it, so that a page always reads a consistent state. While a sort job shows its first screen, the
+# pages of the first rows come from that screen at the provisional version. The pages after it wait for the job. A
+# command can change values in place. The filter then runs again in the next sort, not after each command.
 #
 # new_version! gives each version at the moment when the rows change, so versions never go down. A newer job
 # reverts the first screen of the job that it replaces when it starts (begin_job!). The old job can end much later,
@@ -34,7 +33,7 @@ struct ViewState
     mask::Union{Nothing,BitVector}
     count::Int
     idx::Union{Nothing,Vector{Int32}}
-    mask_gen::Int                       # the generation (the commands of the user) of the values that made the mask
+    mask_gen::Int                       # the generation (the user's commands) of the values that made the mask
 end
 ViewState(version::Int, nrows::Int) = ViewState(version, nrows, Any[], nothing, Any[], nothing, nothing, nrows, nothing, -1)
 state_rows(st::ViewState) = st.idx !== nothing ? st.idx : st.perm
@@ -179,7 +178,7 @@ function check_entry!(v::View, @nospecialize(obj), resolve_path)
     cur = try
         resolve_path(v.path)
     catch err
-        # TOO_SLOW: the lookup did not get to the entry, which tells nothing about the table
+        # TOO_SLOW: the lookup did not reach the entry, which says nothing about the table
         obj !== nothing && err isa ProtoError && err.code != "NOT_FOUND" && return nothing
         NO_VALUE
     end
@@ -225,7 +224,7 @@ end
 function live(v::View)
     if v.stale !== nothing
         throw(stale_error(v.stale == "removed" ? "The variable was removed." :
-                          v.stale == "replaced" ? "The table was replaced; reopen it." : "The table changed shape; reopen it."))
+                          v.stale == "replaced" ? "The table was replaced. Reopen it." : "The table changed shape. Reopen it."))
     end
     obj = view_obj(v)
     if obj === nothing
@@ -292,10 +291,10 @@ function get_page(v::View, p::Dict{String,Any}, ctx=nothing)
 end
 
 """
-Writes the page. A user thread can change the table during the read: then the reply is STALE, not INTERNAL.
-After a failure with an unchanged fingerprint, the function tries one more time (the table can have changed and
-changed back, for example shorter and then longer again). A BoundsError that stays means that the data is
-shorter than the view knows, which is also STALE.
+Writes the page. A user thread can change the table during the read: then the reply is STALE, not INTERNAL. After a
+failure with an unchanged fingerprint, the function tries one more time (the table may have changed and changed back,
+for example shorter and then longer again). A BoundsError that stays means that the data is shorter than the view knows,
+which is also STALE.
 """
 function _write_page(v::View, @nospecialize(obj), cols, start::Int, n::Int, dk::Dict{String,Any}, ids=nothing)
     for attempt in 1:2
@@ -309,10 +308,10 @@ function _write_page(v::View, @nospecialize(obj), cols, start::Int, n::Int, dk::
             err isa ProtoError && rethrow()
             if changed(v, obj) || (attempt == 2 && err isa BoundsError)
                 v.stale = "shape_changed"
-                throw(stale_error("The table changed while it was being read; reopen it."))
+                throw(stale_error("The table changed during the read. Reopen it."))
             end
             attempt == 2 && rethrow()
-            log_info("a page of $(v.id) failed ($(typeof(err))) with an unchanged table; retrying once")
+            log_info("a page of $(v.id) failed ($(typeof(err))) with an unchanged table, so the agent retries once")
         end
     end
     error("unreachable")
@@ -395,24 +394,24 @@ function check_filters(columns::Vector{Any}, filters, search)
 end
 
 """
-The engine snapshot of column c (on the worker). A user thread can resize the table in the meantime: the copy
-reads it with bounds checks, and a failure with a changed table is STALE, as for pages (_write_page).
+The engine snapshot of column c (on the worker). A user thread can resize the table in the meantime, so the copy reads
+it with bounds checks. A failure with a changed table is STALE, as for pages (_write_page).
 """
 function take_snapshot(v::View, @nospecialize(obj), c::Int)
     try
         s = src_snapshot(v.source, obj, c)
-        # The engine indexes snapshots by the row numbers of the view without bounds checks: a table whose
-        # length changed after the view opened must never get to the engine.
+        # The engine indexes snapshots by the row numbers of the view, without bounds checks. So a table whose length
+        # changed after the view opened must never reach the engine.
         if snap_n(s) != src_nrows(v.source) || changed(v, obj)
             v.stale = "shape_changed"
-            throw(stale_error("The table changed while it was being read; reopen it."))
+            throw(stale_error("The table changed during the read. Reopen it."))
         end
         return s
     catch err
         err isa ProtoError && rethrow()
         if changed(v, obj) || err isa BoundsError
             v.stale = "shape_changed"
-            throw(stale_error("The table changed while it was being read; reopen it."))
+            throw(stale_error("The table changed during the read. Reopen it."))
         end
         rethrow()
     end
@@ -695,7 +694,7 @@ function start_filter!(v::View, @nospecialize(obj), filters::Vector{Any}, search
         if clear
             return ViewState(0, n, st.keys, st.perm, Any[], nothing, nothing, n, nothing, -1)
         end
-        # Only for a mask from after the last command of the user: a command can change values in place
+        # Only for a mask from after the user's last command: a command can change values in place
         rows = (st.mask !== nothing && st.mask_gen == gen && narrows(st.filters, st.search, filters, search)) ? rows_of_mask(st.mask, st.count) : nothing
         mask, count = run_filter(j, v, obj, plan, fsnaps, n, rows, on_worker)
         idx = visible_rows(j, mask, count, st.perm)

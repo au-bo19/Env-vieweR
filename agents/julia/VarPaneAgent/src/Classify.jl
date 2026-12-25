@@ -6,7 +6,7 @@ struct TypeInfo
     container::Symbol     # :none :dict :set :array :tuple :namedtuple :pair :struct
     adapter::Any          # an Adapter (tables, viewable arrays) or nothing
     type_name::String
-    safe::Bool            # the formatter of the agent can summarize it without a call to user code
+    safe::Bool            # the agent's formatter can summarize it without a call to user code
 end
 
 mutable struct TypeCache
@@ -17,7 +17,7 @@ end
 const TYPE_CACHE = TypeCache(0, 0, IdDict{Any,TypeInfo}())
 
 """Clears the cache when methods were defined or packages loaded since it was filled."""
-# Protects the caches of the agent (types, type names, adapters): the warm-up task runs on a different thread.
+# Protects the agent's caches (types, type names, adapters): the warm-up task runs on another thread.
 const CACHE_LOCK = ReentrantLock()
 
 """Only on the REPL thread (it reads Base.loaded_modules)."""
@@ -122,8 +122,8 @@ end
 
 const TYPE_NAMES = IdDict{Any,String}()
 
-"""The name of the type as Julia prints it, type_name_max_chars at most. Cached: the print of a type searches
-modules for type aliases (`Vector{Int64}`), which costs approximately 100 µs each time."""
+"""The name of the type as Julia prints it, type_name_max_chars at most. Cached: the print of a type searches modules
+for type aliases (`Vector{Int64}`), which costs about 100 µs each time."""
 function type_string(@nospecialize(T))
     lock(CACHE_LOCK) do
         s = get(TYPE_NAMES, T, nothing)

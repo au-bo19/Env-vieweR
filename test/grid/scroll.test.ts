@@ -38,7 +38,7 @@ describe('scroll mapping', () => {
       const back = rowFromThumb(t.start, BODY_H, t.len, N, VIS);
       assert.ok(Math.abs(back - row) <= 1, `row ${row} → thumb ${t.start} → row ${back}`);
     }
-    // A drag of one pixel moves approximately rowsPerPixel rows, and each pixel position maps to a valid row.
+    // A drag of one pixel moves about rowsPerPixel rows, and each pixel position maps to a valid row.
     let prev = -1;
     for (let px = 0; px <= room; px += 1) {
       const r = rowFromThumb(px, BODY_H, MIN, N, VIS);

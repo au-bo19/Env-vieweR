@@ -8,8 +8,9 @@ mutable struct Service
     listing::Listing
     views::Views
     generation::Int
-    # The reply channel of the current request (Agent.jl sets it), the busy flag of the session for jobs, the
-    # function that runs code on the worker while the session is idle (snapshots for search), and the jobs in progress by request ID.
+    # The reply channel of the current request (Agent.jl sets it), and the session's busy flag for jobs. Also the
+    # function that runs code on the worker while the session is idle (snapshots for search), and the jobs in progress
+    # by request ID.
     ctx::ReqCtx
     busy::Any
     on_worker::Any
@@ -119,7 +120,7 @@ function m_get_value_preview(s::Service, p::Dict{String,Any})
     elseif ti.safe || ti.kind == "lazy"
         summarize(x; limit=mc + 1)
     else
-        t = user_show(x, mc + 1)   # refer to user_show in Config.jl
+        t = user_show(x, mc + 1)   # see user_show in Config.jl
         t !== nothing ? t : ti.container === :struct ? structural_preview(x, mc + 1) : "<" * ti.type_name * ">"
     end
     truncated = length(text) > mc
@@ -147,8 +148,8 @@ end
 # ---- sorts, filters and the warm-up ------------------------------------------------------------
 
 """
-The warm-up and the precompile workload: one request on the own objects of the agent. It waits (with sleep,
-which also lets a cooperative job run) for a deferred reply. Returns the result, or nothing.
+The warm-up and the precompile workload: one request on the agent's own objects. It waits (with sleep, which also lets a
+cooperative job run) for a deferred reply. Returns the result, or nothing.
 """
 function handle_wait(s::Service, method::String, p::Dict{String,Any}; timeout::Float64=30.0, refresh::Bool=true)
     ctx = ReqCtx(0)
@@ -233,8 +234,8 @@ function track!(s::Service, j::Job)
     rid = s.ctx.rid
     lock(() -> (s.inflight[rid] = j), s.ilock)
     on_finish!(j, () -> lock(() -> (get(s.inflight, rid, nothing) === j && delete!(s.inflight, rid)), s.ilock))
-    # A cancel that came while the handler prepared the job did not find it. The reader adds the ID first and
-    # then looks for the job, so one of the two sees the other.
+    # A cancel that came while the handler prepared the job did not find it. The reader adds the ID first and then looks
+    # for the job, so at least one side sees the other.
     s.is_cancelled(rid) && cancel!(j)
     nothing
 end
@@ -265,15 +266,15 @@ function m_column_profile(s::Service, p::Dict{String,Any})
     c, kind = get(p, "col", nothing), get(p, "kind", nothing)
     (c isa Int && 0 <= c < length(src_columns(v.source))) || throw(bad_request("col out of range"))
     kind in ("range", "levels") || throw(bad_request("kind must be \"range\" or \"levels\""))
-    # A command of the user can change values in place: a profile is used again only before the next command
+    # A user command can change values in place: a profile is used again only before the next command
     hit = lock(() -> get(v.profiles, (c, kind, v.checked_gen), nothing), v.vlock)
     hit === nothing || return hit, nothing
     start_profile!(v, obj, c, kind, s.ctx, s.busy, j -> track!(s, j))
     DEFERRED, nothing
 end
 
-"""estimate_size: the deep size, walked on the worker in slices (it reads user objects, so never on a
-different thread), with a yield between slices. Arrays of bits types by sizeof, strings by their sizes."""
+"""estimate_size: the deep size, walked on the worker in slices (it reads user objects, so never on another thread),
+with a yield between slices. Arrays of bits types by sizeof, strings by their sizes."""
 function m_estimate_size(s::Service, p::Dict{String,Any})
     x = service_resolve(s, get(p, "path", nothing))
     ctx = s.ctx

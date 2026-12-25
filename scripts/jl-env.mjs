@@ -2,12 +2,12 @@
 //   .cache/julia-depot/environments/varpane-test    (DataFrames, CategoricalArrays, PooledArrays, Tables,
 //     Arrow, TimeZones, OrderedCollections, SentinelArrays, DataAPI)
 //   .cache/julia-depot/environments/varpane-kernel  (IJulia, DataFrames: for the kernel tests)
-// The depot list is the scratch depot and the bundled depots of Julia, thus the script does not read or write ~/.julia.
+// The depot list is the scratch depot and the bundled depots of Julia, so the script does not read or write ~/.julia.
 // The script tells the build step of IJulia not to install a kernelspec (IJULIA_NODEFAULTKERNEL). All Jupyter
-// directories point into .cache/jupyter, thus the script does not write to the Jupyter data directory of the user.
-// Usage: node scripts/jl-env.mjs [--only test|kernel] [--versioned] [julia-executable]
-//   --versioned: give the environments the name of the Julia version (varpane-test-v1.10). Thus a different Julia
-//   (for example, the portable 1.10 in .cache/julia-1.10) gets its own environments and the default ones do not change.
+// directories point into .cache/jupyter, so the script does not write to the Jupyter data directory of the user. Usage:
+// node scripts/jl-env.mjs [--only test|kernel] [--versioned] [julia-executable]
+//   --versioned: give the environments the name of the Julia version (varpane-test-v1.10). So a different Julia (for
+//   example, the portable 1.10 in .cache/julia-1.10) gets its own environments and the default ones do not change.
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -59,8 +59,8 @@ Pkg.status()
     env: {
       ...process.env, JULIA_DEPOT_PATH, JULIA_LOAD_PATH: `@${path.delimiter}@stdlib`, JULIA_PKG_PRECOMPILE_AUTO: '0',
       ...jd, IJULIA_NODEFAULTKERNEL: '1',
-      // The build of IJulia looks for a `jupyter` program. Point it at a program that does not exist, thus the build
-      // does not find (or install) a real one.
+      // The build of IJulia looks for a `jupyter` program. Point it at a program that does not exist, so the build does
+      // not find (or install) a real one.
       JUPYTER: path.join(root, '.cache', 'jupyter', 'no-jupyter'),
     },
     timeout: 60 * 60 * 1000,

@@ -2,9 +2,9 @@
  * The Variables pane webview (side bar): the session header (picker, pin), the search field, the column
  * headers, and a virtual list. esbuild bundles it to dist/webview/variables.js. Plain TypeScript, no framework.
  *
- * The virtual list keeps a pool of row elements with absolute positions: one for each visible row, and some
- * more above and below. The list writes a row element again only when the row that it shows (key) or the
- * content of that row (version) changed. Thus the differences after a command touch only the changed rows.
+ * The virtual list keeps a pool of row elements with absolute positions: one for each visible row, and some more above
+ * and below. The list writes a row element again only when the row that it shows (key) or the content of that row
+ * (version) changed. So the differences after a command touch only the changed rows.
  *
  * Search: while the field contains text, the results replace the tree. Down moves into the results, Up from
  * the first result goes back, Enter shows that session and the variable, and Escape clears the field.
@@ -87,7 +87,7 @@ const pinBtn = $<HTMLButtonElement>('pin');
 const searchBox = $<HTMLInputElement>('search');
 const hitsEl = $('hits');
 
-/** The current column layout (a narrow pane hides Size and Type. Refer to columnLayout). */
+/** The current column layout (a narrow pane hides Size and Type. See columnLayout). */
 let layout: ColumnLayout = columnLayout(0, widths);
 
 function applyWidths(): void {
@@ -468,7 +468,7 @@ function renderHits(): void {
       s.textContent = text;
       el.appendChild(s);
     }
-    el.title = `${v.name}: ${v.type_name} — ${h.sessionLabel}${note}\n${v.summary}`;
+    el.title = `${v.name}: ${v.type_name} · ${h.sessionLabel}${note}\n${v.summary}`;
     frag.appendChild(el);
   }
   if (hitsTotal > hits.length) {
@@ -706,7 +706,7 @@ window.addEventListener('message', (ev: MessageEvent<ToPane>) => {
   }
 });
 
-/** A new tree for a different session. It keeps the collapse choices of the groups. */
+/** A new tree for another session. It keeps the collapse choices of the groups. */
 function rebuildTree(old: VarTree): VarTree {
   const t = new VarTree();
   for (const g of ['data', 'values', 'collections', 'functions'] as GroupId[]) {

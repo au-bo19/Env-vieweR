@@ -62,7 +62,7 @@ export function cellCount(g: Range): number {
 export function copyRefusal(g: Range, limit = MAX_COPY_CELLS): string | null {
   const n = cellCount(g);
   if (n <= limit) return null;
-  return `Copy is limited to ${sep3(String(limit))} cells; the selection has ${sep3(String(n))}.`;
+  return `Copy is limited to ${sep3(String(limit))} cells. The selection has ${sep3(String(n))}.`;
 }
 
 /** One TSV field: quoted (with doubled quotes) when it contains a tab, a newline or a quote, as spreadsheets expect. */

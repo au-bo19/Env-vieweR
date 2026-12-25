@@ -1,9 +1,8 @@
 """Accessor paths: how to find their values, and the list of children (safety rules 6 and 10).
 
-A path is a list of {name} | {key} | {index} | {entry} | {attr}. The agent looks it up and never
-evaluates it. The lookups use the methods of the builtin base (`dict.get`, which never calls
-`__missing__`, and `list.__getitem__`), instance `__dict__` entries and `__slots__` members, so that no
-property or override of the user runs.
+A path is a list of {name} | {key} | {index} | {entry} | {attr}. The agent looks it up and never evaluates it. The
+lookups use the methods of the builtin base (`dict.get`, which never calls `__missing__`, and `list.__getitem__`),
+instance `__dict__` entries and `__slots__` members. So no user property or override runs.
 """
 
 from __future__ import annotations

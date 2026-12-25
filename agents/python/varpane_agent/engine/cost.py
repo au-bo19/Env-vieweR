@@ -111,15 +111,15 @@ def check_memory(needed: int, verb: str = "This") -> Tuple[int, int]:
 
 
 def too_large(needed: int, available: int, verb: str = "This") -> ProtoError:
-    return ProtoError("TOO_LARGE", f"{verb} needs about {_mb(needed)}; {_mb(available)} is available.",
+    return ProtoError("TOO_LARGE", f"{verb} needs about {_mb(needed)}, but only {_mb(available)} is available.",
                       {"needed_bytes": int(needed), "available_bytes": int(max(0, available))})
 
 
 def out_of_memory(needed: int, verb: str = "This") -> ProtoError:
-    """TOO_LARGE after an allocation failed (MemoryError): the budget could not see the limit (the launcher of a
-    venv hides the limit of a job, or a different process took the memory). Thus there is no correct available
-    value to give. Without available_bytes, the grid shows "… needs more memory than is available.\""""
-    return ProtoError("TOO_LARGE", f"{verb} ran out of memory; it needs about {_mb(needed)}.", {"needed_bytes": int(needed)})
+    """TOO_LARGE after an allocation failed (MemoryError): the budget could not see the limit (the launcher of a venv
+    hides the limit of a job, or another process took the memory). So there is no correct available value to give.
+    Without available_bytes, the grid shows "… needs more memory than is available.\""""
+    return ProtoError("TOO_LARGE", f"{verb} ran out of memory. It needs about {_mb(needed)}.", {"needed_bytes": int(needed)})
 
 
 def too_slow(ms: float, verb: str = "This") -> ProtoError:

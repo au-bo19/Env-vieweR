@@ -2,16 +2,15 @@
  * The filter row and the search box. DOM only. The model is core/filterModel.ts, and the requests go through
  * the ViewController of the grid.
  *
- * - The filter row (toolbar button, Ctrl+Shift+F) has one widget for each column on the screen. The widgets
- *   align with the columns and follow the horizontal scroll: minimum and maximum boxes for numbers and times, a
- *   checklist of levels for categoricals and booleans (and for strings, in the menu of the widget, when their
- *   levels profile is complete), and a text box with a mode menu for strings. The menu of each widget has the
- *   Missing choice.
+ * - The filter row (toolbar button, Ctrl+Shift+F) has one widget for each column on the screen. The widgets align with
+ *   the columns and follow the horizontal scroll. Numbers and times get minimum and maximum boxes. Categoricals and
+ *   booleans get a checklist of levels. Strings get a text box with a mode menu, which also has the checklist when
+ *   their levels profile is complete. The menu of each widget has the Missing choice.
  * - A widget requests its profile when the user first uses it (focus, or an open menu).
  * - When the user types, the widget waits 150 ms after the last key. Then it sends the full filter set (the
  *   controller cancels the running job or puts the request in the queue).
  * - The search box (Ctrl+F) searches all columns, with the same delay.
- * - Enter applies the filters now, also when they did not change: the data of the table can be different.
+ * - Enter applies the filters now, even when they did not change: the data of the table can be different.
  */
 import type { ColumnInfo, ErrorDetail, Filter, LevelsProfile, RangeProfile, Scalar } from '../../protocol/types.ts';
 import { errorText } from '../shared/errorText.ts';
@@ -60,7 +59,10 @@ export class FilterBar {
   private readonly profiles = new ProfileCache<Profile, ProfileError>();
   private readonly widgets = new Map<number, HTMLElement>();
   private readonly errors = new Map<number, string>();
-  /** The reason that the profile of a column failed (errorText.ts). The tooltip of the widget shows it until the profile operates. */
+  /**
+   * The reason that the profile of a column failed (errorText.ts). The tooltip of the widget shows it until the profile
+   * works.
+   */
   private readonly profileNotes = new Map<number, string>();
   private searchCase = false;
   private timer: ReturnType<typeof setTimeout> | undefined;
@@ -164,7 +166,7 @@ export class FilterBar {
     this.refreshButton();
     // While the row is open, the grid draws each column at least as wide as its widget needs.
     this.grid.setColumnFloors(this.open ? filterFloors(this.columns) : null);
-    // The canvas changes its height: the ResizeObserver of the grid draws again. Put the widgets in position now.
+    // The canvas changes its height: the ResizeObserver of the grid redraws. Put the widgets in position now.
     this.layout();
   }
 
@@ -231,8 +233,8 @@ export class FilterBar {
   }
 
   /**
-   * Asks for the profile of the column one time. The widget is made again when the profile arrives. `then` gets
-   * null, or the sentence of the error. After an error, the widget asks again the next time.
+   * Asks for the column's profile once. The widget is rebuilt when the profile arrives. `then` gets null, or the
+   * sentence of the error. After an error, the widget asks again the next time.
    */
   private needProfile(col: number, then?: (error: string | null) => void): void {
     const kind = profileKindFor(this.columns[col]!);
@@ -491,7 +493,7 @@ export class FilterBar {
     this.grid.uiChanged();
   }
 
-  /** Sends the filter set and the search now. `again` (the Enter key): also when the view already has them. */
+  /** Sends the filter set and the search now. `again` (the Enter key): even when the view already has them. */
   applyNow(again = false): void {
     clearTimeout(this.timer);
     this.timer = undefined;
@@ -557,7 +559,7 @@ export class FilterBar {
     this.el.search.dispatchEvent(new Event('input'));
   }
 
-  /** A filter request failed with BAD_REQUEST (an incorrect regular expression): mark the regex widgets. */
+  /** A filter request failed with BAD_REQUEST (a wrong regular expression): mark the regex widgets. */
   markError(message: string, filters: Filter[]): void {
     for (const f of filters) {
       if (f.op !== 'regex') continue;

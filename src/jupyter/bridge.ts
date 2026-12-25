@@ -1,24 +1,22 @@
 /**
- * The Jupyter bridge: starts the agent in notebook and Interactive Window kernels through `executeCode`
- * of the Jupyter extension. This module does not import vscode: the vscode part
- * (src/jupyter/bridgeVscode.ts) gives it the cell executions and the Jupyter API. Tests operate it
- * with a fake kernel API.
+ * The Jupyter bridge: starts the agent in notebook and Interactive Window kernels through `executeCode` of the Jupyter
+ * extension. This module does not import vscode: the vscode part (src/jupyter/bridgeVscode.ts) gives it the cell
+ * executions and the Jupyter API. Tests drive it with a fake kernel API.
  *
  * When it injects. VS Code cannot tell Env vieweR that a kernel started. It can tell that a cell
  * completed. For each completed cell in a notebook or the Interactive Window, `ensureAgent(doc)` does this:
- * 1. If a live session already has link_id = the URI of the document, it does nothing (also after a window reload).
- * 2. If getKernel(uri) returns nothing, the user has not run code there. It stops.
- * 3. When it sees a kernel object for the first time, it watches onDidChangeStatus. `restarting` marks the
- *    document for a new injection. The injection occurs after the kernel stays idle for 300 ms (the
- *    start-up code of the Jupyter extension runs first), or at the next cell, whichever comes first.
- *    `dead` or `terminating` removes the state.
+ * 1. If a live session already has link_id = the URI of the document, it does nothing (even after a window reload).
+ * 2. If getKernel(uri) returns nothing, the user did not run code there yet. It stops.
+ * 3. When it sees a kernel object for the first time, it watches onDidChangeStatus. `restarting` marks the document for
+ *    a new injection. The injection happens after the kernel stays idle for 300 ms (the start-up code of the Jupyter
+ *    extension runs first), or at the next cell, whichever comes first. `dead` or `terminating` removes the state.
  * 4. For a Julia kernel, it first makes sure that the agent is precompiled (prepareJulia).
  * 5. It injects the snippet of the language (src/jupyter/snippets.ts): one call at a time for each document,
  *    cancelled after 30 s. If no agent connects after an injection (VARPANE_* is not in the kernel: a remote
  *    kernel, or injectProcessEnv is off), the bridge does not try again until the kernel restarts or the user runs Attach.
  *
- * Access denied (or an untrusted workspace): executeCode throws apiAccessRevoked. The bridge then stops
- * for the remaining part of the session and writes one log entry, and the pane shows a notice.
+ * Access denied (or an untrusted workspace): executeCode throws apiAccessRevoked. The bridge then stops for the rest of
+ * the session and writes one log entry, and the pane shows a notice.
  */
 import type { Logger } from '../log.ts';
 import type { Disposable } from '../util/emitter.ts';
@@ -47,7 +45,7 @@ export interface BridgeDeps {
   newCancelSource(): CancelSource;
   logger: Logger;
   /**
-   * Before the snippet goes into a Julia kernel: precompiles the agent when it is necessary (kernel.jl loads only a
+   * Before the snippet goes into a Julia kernel: precompiles the agent when it is needed (kernel.jl loads only a
    * precompiled agent). This can take a minute. Cells that run in that time do not start a second injection.
    */
   prepareJulia?(): Promise<unknown>;
@@ -107,7 +105,7 @@ export class JupyterBridge {
   private readonly d: BridgeDeps;
   /** Access denied: no more injections in this session. */
   denied = false;
-  /** The Jupyter extension is not installed (logged one time). */
+  /** The Jupyter extension is not installed (logged once). */
   private missingLogged = false;
   private disposed = false;
   readonly injections: InjectRecord[] = [];
@@ -139,13 +137,13 @@ export class JupyterBridge {
   }
 
   /**
-   * Makes sure that the kernel of the document has an agent. Resolves true when an injection ran successfully.
-   * `attach` (the Attach command) injects also when autoAttach is off or when the kernel seemed dormant.
+   * Makes sure that the kernel of the document has an agent. Resolves true when an injection ran successfully. `attach`
+   * (the Attach command) injects even when autoAttach is off or when the kernel seemed dormant.
    */
   async ensureAgent(doc: BridgeDoc, reason: InjectReason): Promise<boolean> {
     if (this.disposed) return false;
     if (this.denied) {
-      if (reason === 'attach') this.d.logger.warn('Jupyter: Env vieweR was not given access to Jupyter kernels (Jupyter: Manage Access To Jupyter Kernels).');
+      if (reason === 'attach') this.d.logger.warn('Jupyter: Env vieweR does not have access to Jupyter kernels (Jupyter: Manage Access To Jupyter Kernels).');
       return false;
     }
     if (reason !== 'attach' && !this.d.autoAttach()) return false;
@@ -156,7 +154,7 @@ export class JupyterBridge {
     if (!api) {
       if (!this.missingLogged) {
         this.missingLogged = true;
-        this.d.logger.info('Jupyter: the Jupyter extension is not installed; notebook variables are off until it is');
+        this.d.logger.info('Jupyter: the Jupyter extension is not installed, so notebook variables are off');
       }
       return false;
     }
@@ -196,7 +194,7 @@ export class JupyterBridge {
       } catch (e) {
         this.d.logger.warn(`Jupyter: preparing the Julia agent failed: ${(e as Error).message}`);
       }
-      // In the meantime, the document closed, its kernel changed or restarted, or an agent connected (Attach).
+      // Meanwhile, the document closed, its kernel changed or restarted, or an agent connected (Attach).
       if (this.disposed || st.epoch !== epoch || this.d.hasSession(st.doc.linkId)) return false;
     }
     return this.inject(st, kernel, code, reason);
@@ -240,7 +238,7 @@ export class JupyterBridge {
         // A watchdog for the log only: no idle state at all after the restart.
         clearTimeout(st.dormantTimer);
         st.dormantTimer = setTimeout(() => {
-          if (st.restarting && !this.disposed) this.d.logger.info(`Jupyter: no idle state ${RESTART_SETTLE_MS / 1000 + 5} s after the restart (${st.kernel?.status}; ${st.trail.join(' ')}); the agent is injected at the next cell (${st.doc.linkId})`);
+          if (st.restarting && !this.disposed) this.d.logger.info(`Jupyter: no idle state ${RESTART_SETTLE_MS / 1000 + 5} s after the restart (${st.kernel?.status}; ${st.trail.join(' ')}). The next cell injects the agent (${st.doc.linkId})`);
         }, RESTART_SETTLE_MS + 5000);
         return;
       case 'idle':
@@ -260,9 +258,9 @@ export class JupyterBridge {
   }
 
   /**
-   * After a restart: inject when the kernel stayed idle for RESTART_IDLE_MS. When the timer finds the
-   * kernel not idle (its own start-up code), it looks again and does not wait for a different status event,
-   * for up to RESTART_SETTLE_MS. A cell that runs during this time injects immediately.
+   * After a restart: inject when the kernel stayed idle for RESTART_IDLE_MS. When the timer finds that the kernel is
+   * not idle (its own start-up code runs), it does not wait for another status event. It looks again, for up to
+   * RESTART_SETTLE_MS. A cell that runs during this time injects immediately.
    */
   private armRestartTimer(st: DocState, tries: number): void {
     clearTimeout(st.idleTimer);
@@ -271,7 +269,7 @@ export class JupyterBridge {
       if (st.kernel?.status !== 'idle') {
         st.rechecks++;
         if ((tries + 1) * RESTART_IDLE_MS < RESTART_SETTLE_MS) this.armRestartTimer(st, tries + 1);
-        else this.d.logger.info(`Jupyter: the kernel did not settle after its restart (${st.kernel?.status}; ${st.trail.join(' ')}); the agent is injected at the next cell (${st.doc.linkId})`);
+        else this.d.logger.info(`Jupyter: the kernel did not settle after its restart (${st.kernel?.status}; ${st.trail.join(' ')}). The next cell injects the agent (${st.doc.linkId})`);
         return;
       }
       st.restarting = false;
@@ -301,7 +299,7 @@ export class JupyterBridge {
       error = (e as Error)?.message ?? String(e);
       if (isAccessDenied(e)) {
         this.denied = true;
-        this.d.logger.warn('Jupyter: Env vieweR was not given access to Jupyter kernels, so notebook variables are off. "Jupyter: Manage Access To Jupyter Kernels" changes that.');
+        this.d.logger.warn('Jupyter: notebook variables are off because Env vieweR does not have access to Jupyter kernels. To give access, run "Jupyter: Manage Access To Jupyter Kernels".');
         this.d.onAccessDenied?.();
       } else this.d.logger.warn(`Jupyter: injecting the agent into ${linkId} failed: ${error}`);
     } finally {

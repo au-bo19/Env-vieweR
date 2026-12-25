@@ -1,7 +1,7 @@
 /**
- * A small seeded generator for the fuzz tests: splitmix64, so that the seed alone is sufficient to replay a failed
- * input. The Python and Julia frame runners use their own splitmix64, only for chunk sizes. This module makes the
- * inputs themselves.
+ * A small seeded generator for the fuzz tests: splitmix64, so that the seed alone is enough to replay a failed input.
+ * The Python and Julia frame runners use their own splitmix64, only for chunk sizes. This module makes the inputs
+ * themselves.
  */
 const M64 = (1n << 64n) - 1n;
 
@@ -49,7 +49,7 @@ export class Rng {
     return b;
   }
 
-  /** A size, usually small: 0 to 8 often, up to `max` seldom. */
+  /** A size, usually small: 0 to 8 often, up to `max` rarely. */
   size(max: number): number {
     const r = this.float();
     if (r < 0.5) return this.int(9);

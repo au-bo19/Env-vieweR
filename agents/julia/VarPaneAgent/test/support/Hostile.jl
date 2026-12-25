@@ -1,6 +1,6 @@
 # Hostile values for the fault-injection tests (safety rules 1 to 11). Each method that the agent must never call
-# increases a counter in CALLS. The methods that the agent can call on request operate incorrectly, but with a limit.
-# In a REPL: include(".../Hostile.jl"); Hostile.install()
+# increases a counter in CALLS. The methods that the agent can call on request misbehave, but with a limit. In a REPL:
+# include(".../Hostile.jl"); Hostile.install()
 module Hostile
 
 const CALLS = Dict{Symbol,Int}()

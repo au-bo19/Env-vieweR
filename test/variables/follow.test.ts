@@ -121,7 +121,8 @@ describe('follow mode, pin, links, restarts, search', () => {
     send({ kind: 'search', req: 1, query: 'BIG' });
     const r = out.find((x) => x.kind === 'searchResult') as Extract<ToPane, { kind: 'searchResult' }>;
     assert.ok(r && r.req === 1);
-    // No list yet (no demand): the focus gets the variables of the idle sessions with old lists one time, and the results update.
+    // No list yet (no demand): the focus gets the variables of the idle sessions with old lists once, and the results
+    // update.
     send({ kind: 'searchFocus' });
     await until(() => out.some((x) => x.kind === 'searchResult' && x.hits.length >= 3), 5000, 'hits from all three');
     const hits = (out.filter((x) => x.kind === 'searchResult').at(-1) as Extract<ToPane, { kind: 'searchResult' }>).hits;

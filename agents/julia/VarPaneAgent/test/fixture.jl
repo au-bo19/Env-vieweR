@@ -1,5 +1,5 @@
-# The standard-v1 fixture makes exactly the same values as the generator of the mock: more than 10,000 cells and
-# the mix() values that agents/python/tests/support/dump_cells.ts prints (from agents/mock/table.ts).
+# The standard-v1 fixture makes exactly the same values as the mock's generator. The test compares more than 10,000
+# cells and the mix() values that agents/python/tests/support/dump_cells.ts prints (from agents/mock/table.ts).
 include(joinpath(@__DIR__, "support", "Fixture.jl"))
 
 @testset "fixture matches the mock generator" begin

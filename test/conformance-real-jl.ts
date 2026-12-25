@@ -1,7 +1,7 @@
-// npm run conformance:jl:real: the session conformance cases against the Julia agent, with `big` as a REAL
-// DataFrame of 30,000,000 × 30 (bench/conformance_real.jl), in a real REPL that the startup line loads.
-// It needs much memory (approximately 20 GB of RAM), so it is not part of npm test. It needs the scratch environment
-// (npm run jl:env). The datetime columns are ZonedDateTime, in ms: the runner compares them as ms (datetimeColumnsInMs).
+// npm run conformance:jl:real: the session conformance cases against the Julia agent, with `big` as a REAL DataFrame of
+// 30,000,000 × 30 (bench/conformance_real.jl), in a real REPL that the startup line loads. It needs much memory (about
+// 20 GB of RAM), so it is not part of npm test. It needs the scratch environment (npm run jl:env). The datetime columns
+// are ZonedDateTime, in ms: the runner compares them as ms (datetimeColumnsInMs).
 import { after, before, describe, test } from 'node:test';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -42,11 +42,11 @@ describe(`session conformance (${fixture}) with a real 30M × 30 DataFrame (Juli
       if (i > 2400) throw new Error(`the real table never appeared:\n${await repl.screen()}`);
       await sleep(500);
     }
-    // The table uses approximately 20 GB live (boxed ZonedDateTime and String elements. A full GC frees nothing).
-    // On a machine with 31 GB and other applications open, the free physical memory can fall below the reserve of
-    // the agent (the larger of 1 GB and 10% of the RAM: 3.3 GB here), and then each sort correctly replies with
-    // TOO_LARGE. These cases examine results, not budgets (the budget has its own tests), so this session keeps no
-    // reserve: the budget is still the free memory, and a sort that does not fit still fails.
+    // The table uses about 20 GB live (boxed ZonedDateTime and String elements. A full GC frees nothing). The agent's
+    // reserve is the larger of 1 GB and 10% of the RAM. On a machine with 31 GB (a reserve of 3.3 GB) and other
+    // applications open, the free physical memory can fall below it. Each sort then correctly replies with TOO_LARGE.
+    // These cases check results, not budgets (the budget has its own tests), so this session keeps no reserve. The
+    // budget is still the free memory, and a sort that does not fit still fails.
     repl.control('let m = Base.loaded_modules[Base.PkgId(Base.UUID("370917b8-0573-44bd-a6dc-d8fdacce4469"), "VarPaneAgent")]; m.RESERVE_MIN[] = 0; m.RESERVE_FRAC[] = 0.0; end; nothing');
     await sleep(1000);
   });

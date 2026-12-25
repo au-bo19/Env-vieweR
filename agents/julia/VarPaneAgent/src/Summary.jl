@@ -1,8 +1,8 @@
-# One-line summaries (safety rule 5), the cell text for get_cell, and the `show` of the user with a time limit.
+# One-line summaries (safety rule 5), the cell text for get_cell, and the user's `show` with a time limit.
 #
-# The formatter of the agent writes the summaries for known types, never the `show` of a value. All output goes
-# through a BoundedIO, whose writes throw after a byte limit or a time limit, so that also a very long type name
-# or a deeply nested container stops at the limit.
+# The agent's formatter writes the summaries for known types, never the `show` of a value. All output goes through a
+# BoundedIO, whose writes throw after a byte limit or a time limit. So even a very long type name or a deeply nested
+# container stops at the limit.
 
 struct BoundExceeded <: Exception end
 
@@ -330,31 +330,29 @@ function cell_string(@nospecialize(x))::Union{Nothing,String}
 end
 
 # ---------------------------------------------------------------------------------------------
-# The `show` of the user, only on request (get_value_preview)
+# The user's `show`, only on request (get_value_preview)
 # ---------------------------------------------------------------------------------------------
 
 const SHOW_BLOCKLIST = IdSet{Any}()   # the types whose show did not complete within one second
 const SHOW_PENDING = IdSet{Any}()     # the types with a show task that still runs
 
 """
-True when a thread other than the thread of the REPL can run a `show` of the user: only when the thread of the
-REPL is in the :interactive pool. When the thread of the REPL is in :default (Julia 1.10 and 1.11 started with
-`-t N`, no interactive thread), the scheduler can run a :default task on the thread of the REPL, and a `show` of
-the user that loops then holds the REPL. Previews then come from the fields, as when user show is off.
-`julia -t N,1` gives 1.10 an interactive thread.
+True when a thread other than the REPL thread can run a user `show`, that is, only when the REPL thread is in the
+:interactive pool. With `-t N` and no interactive thread, Julia 1.10 and 1.11 put the REPL thread in :default. The
+scheduler can then run a :default task on it, and a user `show` that loops would block the REPL. Previews then come from
+the fields, as when user show is off. `julia -t N,1` gives 1.10 an interactive thread.
 """
 can_run_user_show() = Threads.threadpool() === :interactive && Threads.nthreads(:default) >= 1
 
 """
-Runs `show(IOContext(io, :limit, :compact, :displaysize => (10, 80)), x)` on a :default thread into a
-BoundedIO, and waits show_timeout_ms at most. Returns the text, or nothing when it failed, was late or is not
-permitted. A `show` that continues to print stops itself at the size limit. A Julia task cannot be interrupted:
-if a `show` still runs one second later (a loop without a write), the agent abandons it and blocks its type for
-the session. While one `show` of a type is pending, no other `show` of that type starts. Only the REPL thread
-touches these sets.
+Runs `show(IOContext(io, :limit, :compact, :displaysize => (10, 80)), x)` on a :default thread into a BoundedIO, and
+waits show_timeout_ms at most. Returns the text, or nothing when it failed, was late or is not allowed. A `show` that
+continues to print stops itself at the size limit. A Julia task cannot be interrupted: if a `show` still runs one second
+later (a loop without a write), the agent abandons it and blocks its type for the session. While one `show` of a type is
+pending, no other `show` of that type starts. Only the REPL thread touches these sets.
 
-The limit is by size only, never by time: in the fault tests, a time limit inside the writes of a show crashed
-the process (exit 139) after a looping show had stopped the GC. A size limit did not.
+The limit is by size only, never by time. In the fault tests, a time limit inside the writes of a show crashed the
+process (exit 139) after a looping show stopped the GC. A size limit did not.
 """
 function user_show(@nospecialize(x), max_chars::Int)
     CONFIG.user_show || return nothing
@@ -391,7 +389,7 @@ function user_show(@nospecialize(x), max_chars::Int)
         delete!(SHOW_PENDING, T)
         if !done[]
             push!(SHOW_BLOCKLIST, T)
-            log_warn("show for $(type_string(T)) was still running after 1 s; its task was abandoned and the type is blocklisted")
+            log_warn("show for $(type_string(T)) still ran after 1 s, so the agent abandoned its task and blocked the type")
         end
     end
     nothing

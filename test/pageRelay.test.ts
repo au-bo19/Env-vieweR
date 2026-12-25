@@ -380,7 +380,7 @@ describe('page relay', () => {
     r.relay.dispose();
   });
 
-  test('a slow one says "Data changed — Reapply"; Reapply reports progress and re-sends', async () => {
+  test('a slow one says "Data changed: Reapply"; Reapply reports progress and re-sends', async () => {
     const r = makeRelay(conn, 'sf');
     r.send({ kind: 'ready' });
     await r.relay.opened;

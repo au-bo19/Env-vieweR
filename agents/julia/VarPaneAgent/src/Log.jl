@@ -1,6 +1,6 @@
-# The log file of the agent (safety rule 1): VARPANE_LOG_DIR/julia-<pid>.log, or tempdir()/varpane-logs.
-# Nothing here ever writes to stdout or stderr, and nothing here throws. The module never uses the Logging
-# macros: the active logger prints to the REPL.
+# The agent's log file (safety rule 1): VARPANE_LOG_DIR/julia-<pid>.log, or tempdir()/varpane-logs. Nothing here ever
+# writes to stdout or stderr, and nothing here throws. The module never uses the Logging macros: the active logger
+# prints to the REPL.
 
 mutable struct LogState
     path::String
@@ -19,7 +19,7 @@ function log_path()
     joinpath(dir, "julia-$(getpid()).log")
 end
 
-"""Attach: the log folder of the extension (from the attach file) when the environment gives none."""
+"""Attach: the extension's log folder (from the attach file) when the environment gives none."""
 function set_log_dir!(dir::AbstractString)
     try
         (isempty(dir) || !isempty(get(ENV, "VARPANE_LOG_DIR", ""))) && return nothing

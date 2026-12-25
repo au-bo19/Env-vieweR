@@ -1,7 +1,7 @@
 """Rows: a small table of Python lists that the agent makes itself, for a preview whose library gives no table.
 
-A preview then needs no data library: the agent must not import one (safety rule 11), and a session with DuckDB
-can have no pandas, polars or pyarrow. The table is small (config.PREVIEW_ROWS), so it uses the engine in pure Python.
+So a preview needs no data library. The agent must not import one (safety rule 11), and a session with DuckDB may not
+have pandas, polars or pyarrow. The table is small (config.PREVIEW_ROWS), so it uses the engine in pure Python.
 """
 
 from __future__ import annotations

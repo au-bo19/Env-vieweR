@@ -1,5 +1,5 @@
-// The engine of the mock agent against the reference engine (property tests with a seeded mix()), and the rules of
-// the reference engine on hand-made cases.
+// The engine of the mock agent against the reference engine (property tests with a seeded mix()), and the rules of the
+// reference engine on hand-made cases.
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { ColumnInfo, Filter, SortKey } from '../protocol/types.ts';

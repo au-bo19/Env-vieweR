@@ -4,8 +4,8 @@ Each test runs with the interpreter that runs the tests, so `npm run test:py` co
 (the basic REPL everywhere, _pyrepl on 3.13 and newer). The REPL itself does not start with -I: it needs
 PYTHONPATH for the shim. -s keeps the user site out.
 
-The test counts idle events from the time when a line is typed: the REPL draws the first prompt before the
-agent connects, and the agent does not keep events while it is disconnected.
+The test counts idle events from the time when it types a line. The REPL draws the first prompt before the agent
+connects, and the agent does not keep events while it is disconnected.
 """
 
 import glob
@@ -39,7 +39,7 @@ def repl_env(ext, **extra):
 
 
 def listing(s, until=None, timeout=10.0):
-    """{name: VarInfo}, with a new try while BUSY, and until `until(vars)` is true when it is given."""
+    """{name: VarInfo}, with a retry while BUSY, and until `until(vars)` is true when it is given."""
     t0 = time.monotonic()
     while time.monotonic() - t0 < timeout:
         h = s.request("list_variables", {}).header
@@ -173,7 +173,7 @@ class PyRepl(unittest.TestCase):
             self.assertEqual(s.request("list_variables", {}).header["error"]["code"], "BUSY")
             v = listing(s, lambda v: "y" in v)
             self.assertEqual(v["y"]["summary"], "[1, 2]")
-            # Each key draws the prompt again, but idle events come one time for each command.
+            # Each key draws the prompt again, but idle events come once for each command.
             self.assertLessEqual(s.count("idle"), 4)
             v = listing(s, lambda v: "vp_last" in v)
             self.assertEqual(v["vp_last"]["summary"], "False")
@@ -417,7 +417,7 @@ class NativeRepl(unittest.TestCase):
         try:
             s = ext.next_session(15)
             self.assertEqual((s.hello["kind"], s.hello["frontend"]), ("native_repl", "python_server"))
-            time.sleep(0.3)  # the agent wraps execute within approximately 100 ms of the start
+            time.sleep(0.3)  # the agent wraps execute within about 100 ms of the start
             idle0, busy0 = s.count("idle"), s.count("busy")
             self.call(p, 1, "x = 41")
             s.wait_more("busy", busy0)

@@ -1,8 +1,8 @@
 """The binary page encoder: the layout of protocol/page.ts (PageBuilder), made in Python.
 
 Each buffer starts at a payload offset that is a multiple of 8. Two backends make the same bytes:
-- numpy, used when numpy is already loaded (the agent never imports it): the encoder takes the values from
-  array slices with one conversion at most, never one Python object for each cell;
+- numpy, when the session already loaded it (the agent never imports it). The encoder takes the values from array slices
+  with one conversion at most, never one Python object for each cell.
 - the standard library (`array`, `bytearray`), for sessions without numpy (users of pyarrow or polars only).
 
 The callers give data that is already sliced to exactly `row_count` rows.
@@ -79,7 +79,7 @@ class PageWriter:
             self.parts.append(_PAD[:pad])
         self.size += length + pad
         if self.size > self.budget:
-            raise ProtoError("TOO_LARGE", "The page is too large; ask for fewer rows or columns.",
+            raise ProtoError("TOO_LARGE", "The page is too large. Ask for fewer rows or columns.",
                              {"needed_bytes": self.size, "available_bytes": self.budget})
         return ref
 
@@ -195,7 +195,7 @@ class PageWriter:
         offs = np.asarray(offsets, dtype=np.int64)
         start, end = int(offs[0]), int(offs[n])
         raw_lens = np.diff(offs)
-        # A missing slot can still contain bytes (Arrow permits it): give it no length and no flag.
+        # A missing slot can still contain bytes (Arrow allows it): give it no length and no flag.
         lens = raw_lens if present is None else np.where(present, raw_lens, 0)
         buf = memoryview(data).cast("B")
         long = np.flatnonzero(lens > limit)

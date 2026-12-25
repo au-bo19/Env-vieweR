@@ -1,8 +1,8 @@
-"""The log file of the agent. The agent never writes to stdout or stderr (safety rule 1).
+"""The agent's log file. The agent never writes to stdout or stderr (safety rule 1).
 
-The file is VARPANE_LOG_DIR/python-<pid>.log (the extension sets VARPANE_LOG_DIR to its own log
-folder), else <tempdir>/varpane-logs/python-<pid>.log. Its maximum size is config.LOG_MAX_BYTES. Then it
-rotates one time to .1. The module does not use `logging`, because its import takes some milliseconds.
+The file is VARPANE_LOG_DIR/python-<pid>.log (the extension sets VARPANE_LOG_DIR to its own log folder), else
+<tempdir>/varpane-logs/python-<pid>.log. Its maximum size is config.LOG_MAX_BYTES. Then it rotates once to .1. The
+module does not use `logging`, because its import takes a few milliseconds.
 """
 
 from __future__ import annotations
@@ -38,7 +38,7 @@ def path() -> "str | None":
 
 
 def set_dir(d: str) -> None:
-    """Attach: the log folder of the extension, from the attach file, when the environment gives none."""
+    """Attach: the extension's log folder, from the attach file, when the environment gives none."""
     global _path, _failed
     try:
         if os.environ.get("VARPANE_LOG_DIR") or not d:
@@ -103,7 +103,7 @@ def exception(msg: str) -> None:
 
 
 def exception_of(e: BaseException, msg: str) -> None:
-    """Logs `msg` with the traceback of `e` (an exception that a different thread caught)."""
+    """Logs `msg` with the traceback of `e` (an exception that another thread caught)."""
     try:
         import traceback
         write("error", f"{msg}\n{''.join(traceback.format_exception(type(e), e, e.__traceback__))}")

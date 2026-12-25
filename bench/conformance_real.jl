@@ -4,8 +4,8 @@
 #   i64, i32 :: Vector{Int64}, Vector{Int32}            dt_tz :: Vector{ZonedDateTime} (America/New_York, ms)
 #   cat :: CategoricalVector{Union{Missing,String}}     bool :: Vector{Bool}
 #   i64_null :: Vector{Union{Missing,Int64}}            date :: Vector{Date}
-# str_lo shares 20 String objects. Approximately 20 GB live at 30M × 30 (the Strings of str_hi and the
-# ZonedDateTime elements of dt_tz are boxed). It needs the scratch environment.
+# str_lo shares 20 String objects. About 20 GB live at 30M × 30 (the Strings of str_hi and the ZonedDateTime elements of
+# dt_tz are boxed). It needs the scratch environment.
 using DataFrames, CategoricalArrays, Dates, TimeZones
 const F = VarPaneFixture
 

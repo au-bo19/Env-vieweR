@@ -1,7 +1,7 @@
-# Adapter tests: real DataFrames, CategoricalArrays, PooledArrays, Tables, Arrow, TimeZones,
-# OrderedCollections and SentinelArrays tables, made from the standard-v1 generator and compared page
-# by page, cell by cell. scripts/test-julia.mjs runs them in the scratch environment
-# .cache/julia-depot/environments/varpane-test (npm run jl:env), never in the depot of the user.
+# Adapter tests with real tables from DataFrames, CategoricalArrays, PooledArrays, Tables, Arrow, TimeZones,
+# OrderedCollections and SentinelArrays. The standard-v1 generator makes them, and the tests compare them page by page,
+# cell by cell. scripts/test-julia.mjs runs them in the scratch environment .cache/julia-depot/environments/varpane-test
+# (npm run jl:env), never in the user's depot.
 using Test
 using VarPaneAgent       # loaded before the data packages, as in a session
 using Dates, Random
@@ -249,7 +249,7 @@ same(a, b) = (a isa AbstractFloat && b isa AbstractFloat && isnan(a) && isnan(b)
         @test r isa Dict
         @test rows_of(s5, vid) == filter(i -> Date(d2[i, 5]) == day || d2[i, 9] == day, rorder(cols, [(6, true, true)]))
         # clock changes at midnight: the day starts at its first instant. Skipped midnights (Sao Paulo and Havana in
-        # spring, a full day in Apia), a midnight that occurs two times (Havana in autumn), 23:00 two times (Sao Paulo)
+        # spring, a full day in Apia), a midnight that occurs twice (Havana in autumn), 23:00 twice (Sao Paulo)
         for (zone, day) in (("America/Sao_Paulo", Date(2018, 11, 4)), ("America/Sao_Paulo", Date(2018, 2, 18)), ("America/Havana", Date(2018, 3, 11)),
                 ("America/Havana", Date(2018, 11, 4)), ("Pacific/Apia", Date(2011, 12, 30)), ("America/New_York", Date(2018, 11, 4)), ("UTC", Date(2018, 11, 4)))
             # each quarter of an hour, and 1 ms before it
@@ -282,7 +282,7 @@ same(a, b) = (a isa AbstractFloat && b isa AbstractFloat && isnan(a) && isnan(b)
         @test o["columns"][1]["logical_type"] == "categorical"
         @test wait_reply(s6, "set_sort"; view_id=o["view_id"], keys=K([(1, false, true)])) isa Dict
         @test rows_of(s6, o["view_id"]) == [2, 4, 3, 1, 5]
-        # Vector{Any} and a struct column: they cannot be sorted, and no code of the user runs
+        # Vector{Any} and a struct column: they cannot be sorted, and no user code runs
         s7 = V.Service(Dict{Symbol,Any}(:va => DataFrame(a=Any[3, "a", 1.5]), :dd => DataFrame(p=[1 => 2, 3 => 4])))
         o, _ = req(s7, "open_view"; path=name_path("va"))
         @test o["columns"][1]["sortable"] == false
@@ -294,12 +294,12 @@ same(a, b) = (a isa AbstractFloat && b isa AbstractFloat && isnan(a) && isnan(b)
     @testset "the warm-up builds its own frame and runs every request on it" begin
         V.refresh_loaded!()
         @test V.warm_dataframes(; engine=true) === true
-        # in pieces of approximately one column of one request each, for the two parts
+        # in pieces of about one column of one request each, for the two parts
         labels = first.(V.LAST_WARMUP[])
         @test "column s" in labels && "get_children 0" in labels && "get_page 0" in labels && "get_cell 0" in labels
         @test any(startswith("set_sort"), first.(V.LAST_ENGINE_WARMUP[]))
         @test length(V.LAST_WARMUP[]) > 50 && length(V.LAST_ENGINE_WARMUP[]) > 50
-        # part 2 waits until a table is opened, and runs one time
+        # part 2 waits until a table is opened, and runs once
         V.ENGINE_ASKED[] = false; V.ENGINE_STARTED[] = false; V.WARM_STATE[] = nothing
         @test V.warm_dataframes() === true
         @test !V.ENGINE_STARTED[] && V.WARM_STATE[] !== nothing
@@ -321,8 +321,8 @@ same(a, b) = (a isa AbstractFloat && b isa AbstractFloat && isnan(a) && isnan(b)
     end
 
     @testset "no data package is imported by the agent" begin
-        # This test file loaded all packages above, before or after the agent. The dependency list of the agent
-        # itself is only Sockets.
+        # This test file loaded all packages above, before or after the agent. The agent's dependency list itself is
+        # only Sockets.
         deps = Base.parsed_toml(joinpath(pkgdir(V), "Project.toml"))["deps"]
         @test collect(keys(deps)) == ["Sockets"]
     end

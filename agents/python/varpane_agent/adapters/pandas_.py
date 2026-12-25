@@ -1,15 +1,15 @@
 """pandas 2.x and 3.x: DataFrame and Series.
 
-The adapter reads column data for each page from the ExtensionArray of the column, which it slices first:
-- numpy dtypes                  -> the ndarray view, sliced;
-- datetime64 and timedelta64    -> int64 (asi8) in the unit of the dtype, tz from DatetimeTZDtype;
-- nullable (Int64, Float64, boolean) -> the values with 0 for NA, and isna() as validity;
-- categorical                   -> int32 codes and the categories (dict32), as utf8 above 10,000;
-- ArrowDtype and str[pyarrow]   -> the Arrow array of the slice (zero-copy buffers);
-- str[python] and object        -> one Python object for each cell, one page at most;
+The adapter reads column data for each page from the column's ExtensionArray, which it slices first:
+- numpy dtypes                  -> the ndarray view, sliced.
+- datetime64 and timedelta64    -> int64 (asi8) in the unit of the dtype, tz from DatetimeTZDtype.
+- nullable (Int64, Float64, boolean) -> the values with 0 for NA, and isna() as validity.
+- categorical                   -> int32 codes and the categories (dict32), as utf8 above 10,000.
+- ArrowDtype and str[pyarrow]   -> the Arrow array of the slice (zero-copy buffers).
+- str[python] and object        -> one Python object for each cell, one page at most.
 - other extension types         -> text for each cell.
-An index that is not the default becomes leading `role: "index"` columns, one for each MultiIndex level. A
-default RangeIndex is omitted. Nothing here makes a full column in memory (the adapter calculates a RangeIndex).
+An index that is not the default becomes leading `role: "index"` columns, one for each MultiIndex level. A default
+RangeIndex is omitted. Nothing here makes a full column in memory (the adapter computes a RangeIndex).
 """
 
 from __future__ import annotations
@@ -60,10 +60,10 @@ def _kind(dtype: Any) -> str:
 
 
 def _first_values_are_str(ea: Any) -> bool:
-    """A fast test for object columns of strings: the first 1,000 values. (A column that passes can be sorted
-    and filtered. A later value that is not a str gives UNSUPPORTED.) str subclasses count: the engine reads
-    them only through str.__str__ (engine/viewjobs.to_arrow). issubclass on the type, not isinstance, which would
-    read the __class__ of a hostile object."""
+    """A fast test for object columns of strings: the first 1,000 values. (A column that passes can be sorted and
+    filtered. A later value that is not a str gives UNSUPPORTED.) str subclasses count, because the engine reads them
+    only through str.__str__ (engine/viewjobs.to_arrow). The test uses issubclass on the type, not isinstance, which
+    would read the __class__ of a hostile object."""
     try:
         for x in ea[:1000]:
             if x is None or (type(x) is float and x != x):
@@ -172,7 +172,7 @@ def engine_column(info: Dict[str, Any], ea: Any) -> Any:
     if isinstance(ea, _LevelEA) and ea.numeric:
         return ec.NumpyCol(info, ea.codes, ea.values, ea.values(ea.codes[:0]).dtype, is_valid=lambda c: c >= 0)
     if isinstance(ea, (_RangeEA, _LevelEA)):
-        ea = ea.full()  # index columns: calculated (a RangeIndex) or taken (a MultiIndex level)
+        ea = ea.full()  # index columns: computed (a RangeIndex) or taken (a MultiIndex level)
     if not info.get("sortable"):
         raise ec.unsortable(info)
     dtype = unwrap(ea.dtype)
@@ -220,7 +220,7 @@ def _is_default_index(idx: Any) -> bool:
 
 
 class _RangeEA:
-    """A RangeIndex as a column, calculated for each page (never materialized)."""
+    """A RangeIndex as a column, computed for each page (never materialized)."""
 
     def __init__(self, r: Any) -> None:
         self.start, self.step = r.start, r.step

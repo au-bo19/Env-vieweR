@@ -54,8 +54,8 @@ mutable struct FakeExt
 end
 pipe_name() = Sys.iswindows() ? "\\\\.\\pipe\\varpane-jltest-$(rand(UInt32))" : joinpath(tempdir(), "varpane-jltest-$(rand(UInt32)).sock")
 function fx_next(fx; timeout=10.0)
-    # eof and readavailable wait until data arrives: a timer closes the socket, so that a frame that does not
-    # come fails the test, and the tests do not hang.
+    # eof and readavailable wait until data arrives. A timer closes the socket, so a missing frame fails the test and
+    # does not hang it.
     timedout = Ref(false)
     sock = fx.sock
     t = Timer(_ -> (timedout[] = true; try close(sock) catch end), timeout)
@@ -127,7 +127,7 @@ end
                 end
             end
         end
-        # incorrect params, for each method
+        # wrong params, for each method
         for (m, p) in (("list_variables", Dict("since_generation" => "x")), ("get_children", Dict("path" => "x", "offset" => 0, "limit" => 1)),
                 ("get_children", Dict("path" => np(:show_ok), "offset" => -1, "limit" => 1)), ("get_value_preview", Dict("path" => np(:show_ok), "max_chars" => 0)),
                 ("open_view", Dict("path" => Any[Dict("nme" => "x")])), ("get_page", Dict("view_id" => 3)), ("get_cell", Dict("view_id" => nothing)),
@@ -200,8 +200,8 @@ end
         # show that still runs after one second is abandoned, and its type is blocked.
         @test VA.CONFIG.user_show
         if !VA.can_run_user_show()
-            # The thread of the REPL is in :default (Julia 1.10 or 1.11 with -t N): a user show could run on it,
-            # so none runs. Previews come from the fields.
+            # The REPL thread is in :default (Julia 1.10 or 1.11 with -t N): a user show could run on it, so none runs.
+            # Previews come from the fields.
             @test Threads.threadpool() === :default
             @test p(:show_ok)[1]["text"] in ("Main.Hostile.ShowOK(v = 7)", "Hostile.ShowOK(v = 7)")
             t = @elapsed(r = p(:show_spins))
@@ -361,7 +361,7 @@ end
             sleep(0.01)
             trace("  step: close(fx.sock)")
             close(fx.sock)
-            # the agent reconnects; its views are gone
+            # the agent reconnects, and its views are gone
             trace("  step: fx_accept!(fx, token)")
             fx_accept!(fx, token)
             trace("  step: fx_send(fx, 7, get_page, Dict(view_id")

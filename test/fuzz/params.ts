@@ -3,15 +3,14 @@
  * Julia agents in real REPLs with the standard-v1 fixture (big, small, sf, cfg, s, x, lz, f). One generator for
  * all agents, over the real protocol.
  *
- * Each request has a valid shape for its method (paths into the fixture, views that it opened, columns of those
- * views, all filter types), and most requests are then broken: a value replaced by a hostile value, a key removed
- * or added, params that are not an object, an unknown method. Some frames break the envelope itself (IDs that are
- * not positive integers, frames of the incorrect type).
+ * Each request has a valid shape for its method (paths into the fixture, views that it opened, columns of those views,
+ * all filter types), and then the test breaks most requests. It replaces a value with a hostile one, removes or adds a
+ * key, sends params that are not an object, or names an unknown method. Some frames break the envelope itself (IDs that
+ * are not positive integers, frames of the wrong type).
  *
- * A failure is: INTERNAL. An error code other than BAD_REQUEST, NOT_FOUND, UNSUPPORTED, STALE, CANCELLED,
- * TOO_LARGE, TOO_SLOW. A reply or event that does not match the JSON Schema. A page that does not decode. No reply
- * within 20 s. And, after the run, an agent that does not reply. The caller examines the output of the REPL
- * (nothing can show there).
+ * A failure is: INTERNAL. An error code other than BAD_REQUEST, NOT_FOUND, UNSUPPORTED, STALE, CANCELLED, TOO_LARGE,
+ * TOO_SLOW. A reply or event that does not match the JSON Schema. A page that does not decode. No reply within 20 s.
+ * And, after the run, an agent that does not reply. The caller checks the output of the REPL (nothing can show there).
  */
 import { RequestError, type AgentConnection } from '../../src/ipc/connection.ts';
 import { decodePage } from '../../protocol/page.ts';
@@ -223,7 +222,7 @@ export async function runParamFuzz(conn: AgentConnection, seed: number, n: numbe
       } else {
         tally('no reply');
         if (conn.isClosed) {
-          // Report the drop one time, with the requests sent immediately before it. The requests after it add nothing.
+          // Report the drop once, with the requests sent right before it. The requests after it add nothing.
           if (!reportedClose) res.findings.push({ i, method, params: text, detail: `the connection closed; the last requests sent:\n${recent.join('\n')}` });
           reportedClose = true;
         } else res.findings.push({ i, method, params: text, detail: `${(e as Error).message} within ${REPLY_TIMEOUT_MS / 1000} s` });

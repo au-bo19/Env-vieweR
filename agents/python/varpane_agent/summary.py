@@ -1,10 +1,9 @@
 """One-line summaries and previews (safety rule 5).
 
-The module makes full text only for known types, and through the methods of the builtin base
-(`float.__repr__(obj)`), so that it never calls the `__repr__` of a subclass. It shows containers to
-config.SUMMARY_DEPTH levels and config.SUMMARY_ITEMS items, with cycle detection. All other
-objects show their type name. A `__repr__` of the user runs only in `user_repr`, on request, with a
-time limit that a trace function on the thread of the agent applies.
+The module makes full text only for known types. It uses the methods of the builtin base (`float.__repr__(obj)`), so it
+never calls the `__repr__` of a subclass. It shows containers to config.SUMMARY_DEPTH levels and config.SUMMARY_ITEMS
+items, with cycle detection. All other objects show their type name. A user `__repr__` runs only in `user_repr`, on
+request. A trace function on the agent's thread applies a time limit.
 """
 
 from __future__ import annotations

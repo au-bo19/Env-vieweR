@@ -1,10 +1,10 @@
 # The agent benchmark for Julia. Run it with
 #   node scripts/bench-julia.mjs        (scratch environment, scratch depot. Writes bench/results/julia-agent-<date>.json)
 # It measures, in the agent:
-# - open_view and the first 256 × 20 page, and the first 100 × 20 page, on the 30M × 20 reference DataFrame
-#   (30 runs each, p50/p95/max), and the first call of each separately (it includes the compilation);
-# - the same through a real pipe with the tasks of the agent (round trip);
-# - a list of 1,000 mixed variables, full and differences (100 runs);
+# - open_view and the first 256 × 20 page, and the first 100 × 20 page, on the 30M × 20 reference DataFrame (30 runs
+#   each, p50/p95/max). The first call of each is separate, because it includes the compilation.
+# - the same through a real pipe with the agent's tasks (round trip).
+# - a list of 1,000 mixed variables, full and differences (100 runs).
 # - the cost of the hooks for each user command.
 using VarPaneAgent
 using Sockets, Statistics, Dates
@@ -57,7 +57,7 @@ function main(out)
     V.on_ast(:x); hook()
     res["hook_ms_per_command"] = round(1000 * (@elapsed(for _ in 1:10_000; V.on_ast(:x); hook(); end)) / 10_000; digits=5)
 
-    # the round trip through a real pipe, with the tasks of the agent
+    # the round trip through a real pipe, with the agent's tasks
     path = Sys.iswindows() ? "\\\\.\\pipe\\varpane-bench-$(rand(UInt32))" : joinpath(tempdir(), "varpane-bench.sock")
     server = listen(path)
     a = V.start(:none; ns=Dict{Symbol,Any}(:ref_df => ref), ipc=path, token="bench", hooks=false)

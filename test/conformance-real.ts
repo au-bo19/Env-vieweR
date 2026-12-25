@@ -1,7 +1,7 @@
-// npm run conformance:py:real: the session conformance cases against the Python agent, with `big` as a REAL table
-// of 30,000,000 × 30 (pandas 3 with Arrow strings, then polars 2), made from the same generator as the mock
-// (agents/python/tests/support/realtables.py). It needs much memory: approximately 7 GB of RAM and one minute for
-// each table, so it is not part of npm test. It needs .venvs/py314-new (or VARPANE_REAL_PYTHON).
+// npm run conformance:py:real: the session conformance cases against the Python agent, with `big` as a REAL table of
+// 30,000,000 × 30 (pandas 3 with Arrow strings, then polars 2), made from the same generator as the mock
+// (agents/python/tests/support/realtables.py). It needs much memory: about 7 GB of RAM and one minute for each table,
+// so it is not part of npm test. It needs .venvs/py314-new (or VARPANE_REAL_PYTHON).
 import { after, before, describe, test } from 'node:test';
 import fs from 'node:fs';
 import path from 'node:path';

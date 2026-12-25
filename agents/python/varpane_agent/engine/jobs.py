@@ -1,4 +1,4 @@
-"""Jobs: long sorts, filters and profiles that run outside the worker thread of the agent.
+"""Jobs: long sorts, filters and profiles that run outside the agent's worker thread.
 
 - The pool is a set of daemon threads of Env vieweR, min(cpu count, 16). The pool starts at the first heavy
   request and stops after 60 s without work. Python joins `concurrent.futures` threads when the interpreter
@@ -34,9 +34,9 @@ class Cancelled(Exception):
 
 
 class _Pool:
-    """Daemon worker threads that get work from one queue. Each thread stops after POOL_IDLE_S without work.
-    One lock guards the queue and the two counts: a thread that stops does it only while the queue is empty, and
-    submit() starts a thread when there are more tasks than threads that wait."""
+    """Daemon worker threads that get work from one queue. Each thread stops after POOL_IDLE_S without work. One lock
+    guards the queue and the two counts. A thread stops only while the queue is empty, and submit() starts a thread when
+    there are more tasks than waiting threads."""
 
     def __init__(self) -> None:
         self.tasks: "deque[Callable[[], None]]" = deque()
@@ -243,9 +243,9 @@ def spans(n: int, size: int) -> List[tuple]:
 
 
 def drop_tracebacks(e: Optional[BaseException]) -> None:
-    """Clears the tracebacks of an exception and of its context chain. The error of a job stays after its
-    except block (the state of map, the `err` of the driver): its traceback holds the frames that hold it. This
-    cycle keeps the arrays of the job (and through them the buffers of the user) until the cycle collector runs."""
+    """Clears the tracebacks of an exception and of its context chain. The error of a job stays after its except block
+    (the state of map, the driver's `err`): its traceback holds the frames that hold it. This cycle keeps the arrays of
+    the job (and through them the user's buffers) until the cycle collector runs."""
     seen = set()
     while e is not None and id(e) not in seen:
         seen.add(id(e))

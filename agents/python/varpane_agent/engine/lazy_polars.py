@@ -1,8 +1,9 @@
 """Previews of polars LazyFrames (a provider of engine/lazy.py).
 
-Stop: polars has no reliable way to stop a query that it collects. After a cancel, the agent discards the result,
-but the query can continue to its end. Thus nothing that can be slow starts without the user, and counts use `collect_batches`: polars
-makes the next batches only while the agent takes them. A count thus really stops, and pauses while user code runs.
+Stop: polars has no reliable way to stop a query that it collects. After a cancel, the agent discards the result, but
+the query can continue to its end. So nothing that can be slow starts without the user, and counts use
+`collect_batches`: polars makes the next batches only while the agent takes them. So a count really stops, and it pauses
+while user code runs.
 
 Estimate:
 - Rows: from the metadata of the source (a parquet file, a DataFrame) when the plan drops no rows. If not, a
@@ -12,8 +13,8 @@ Estimate:
 The unit is that of `estimated_size()`, which the Size column of the pane shows for a collected table. It counts the
 text of strings, but not the 16 bytes that polars also keeps for each string.
 
-The quick mode does only work that has a time limit and a small memory use: _simple() examines the plan that
-polars prints, and refuses all that it does not know (sorts, joins, group-bys, Python functions).
+The quick mode only does work that has a time limit and uses little memory. _simple() checks the plan that polars
+prints, and refuses anything that it does not know (sorts, joins, group-bys, Python functions).
 """
 from __future__ import annotations
 
@@ -46,8 +47,8 @@ def _collect(job: Job, q: Any, limit_s: Optional[float] = None) -> Any:
     """Collects a small result on a helper thread. None after `limit_s`. Raises Cancelled after a cancel. In both
     cases, polars continues, and the helper thread discards the late result.
 
-    Do not use `collect(background=True)`: when its handle goes away before the end of the query, polars panics on
-    a thread of its pool and stops the process of the user."""
+    Do not use `collect(background=True)`. If its handle goes away before the query ends, polars panics on a thread of
+    its pool and kills the user's process."""
     box: List[Any] = []
     done = threading.Event()
 
@@ -115,7 +116,7 @@ def _lines(plan: str) -> List[str]:
 
 
 def _simple(plan: str) -> bool:
-    """True when the plan has only scans, filters and expressions that polars calculates row by row."""
+    """True when the plan has only scans, filters and expressions that polars computes row by row."""
     for ln in _lines(plan):
         if not _STREAMING_LINE.match(ln):
             return False

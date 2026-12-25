@@ -1,10 +1,10 @@
 /**
  * The session state that the status bar shows. No DOM.
  *
- * The extension reports the state. In a basic Python REPL there is no busy event, so a BUSY reply to a page can
- * be the only sign that user code runs. The grid then shows "busy" until the agent answers a page again. A busy
- * state that the extension reported stays until the extension reports a different state, also when pages load
- * (some agents answer pages while user code runs).
+ * The extension reports the state. In a basic Python REPL there is no busy event, so a BUSY reply to a page can be the
+ * only sign that user code runs. The grid then shows "busy" until the agent answers a page again. A busy state that the
+ * extension reported stays until the extension reports a different state, even when pages load (some agents answer
+ * pages while user code runs).
  */
 import type { GridSessionState } from '../../shared/messages.ts';
 

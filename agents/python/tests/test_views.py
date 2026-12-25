@@ -55,7 +55,7 @@ class Base(unittest.TestCase):
         return self.call("open_view", path=[{"name": path[0]}, *path[1:]])["view_id"]
 
     def idle(self):
-        """A command of the user ended: the view_stale events."""
+        """A user command ended: the view_stale events."""
         self.service.generation += 1
         return self.service.stale_views()
 

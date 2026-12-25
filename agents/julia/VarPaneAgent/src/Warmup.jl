@@ -1,23 +1,22 @@
-# The warm-up after a table package loads. Without it, the first open of a DataFrame in a session took
-# approximately 600 ms, nearly all for compilation: the precompile workload cannot know the types of DataFrames,
-# and the load of DataFrames invalidates some compiled code of the agent. Thus, when an idle event finds that
-# DataFrames is newly loaded, a task on a :default thread makes its own small DataFrame (usual column types, and
-# categorical, pooled, date and zoned columns when those packages are loaded) and runs the same list, open, page
-# and cell code on it. The REPL thread does not wait for it, and the warm-up never touches the objects of the
-# user: only its own objects, with the caches of the agent protected by CACHE_LOCK, and the module snapshot of
-# Packages.jl (only the REPL thread reads Base.loaded_modules).
-# It also sorts, filters, searches and profiles each column (3,000 rows, so that the first-screen path also
-# runs). Thus the first header click on a DataFrame does not compile the engine for its types.
+# The warm-up after a table package loads. Without it, the first open of a DataFrame in a session took about 600 ms,
+# nearly all of it compilation. The precompile workload cannot know the types of DataFrames, and loading DataFrames
+# invalidates some of the agent's compiled code. So when an idle event finds that DataFrames is newly loaded, a task on
+# a :default thread makes its own small DataFrame. This table has the usual column types, plus categorical, pooled, date
+# and zoned columns when those packages are loaded. The task runs the same list, open, page and cell code on it. The
+# REPL thread does not wait for the warm-up, which never touches the user's objects. It uses only its own objects, the
+# agent's caches (protected by CACHE_LOCK) and the module snapshot of Packages.jl (only the REPL thread reads
+# Base.loaded_modules). It also sorts, filters, searches and profiles each column (3,000 rows, so that the first-screen
+# path also runs). So the first header click on a DataFrame does not compile the engine for its types.
 #
-# Julia compiles one thing at a time. Thus, when the user typed code that had to compile (a one-line function,
-# a new specialization), the code waited for the compilation of the warm-up in progress: typed commands had a
-# delay of 202 ms at the 95th percentile and up to 310 ms, during the full 6 s (measured on Julia 1.13.3).
-# Commands that compile nothing had no delay. For this reason:
-# - The warm-up runs in pieces, approximately one column of one request each, so that a piece compiles for tens
-#   of ms (one full get_children compiled for 1.1 s).
-# - Before each piece, it waits until the session was quiet for WARM_QUIET_S: not busy, and no key, busy or idle
-#   event, or request from the extension (LAST_ACTIVITY). A user who types makes the warm-up wait, so that the
-#   command of the user seldom meets a piece in progress, and a piece is short when it does.
+# Julia compiles one thing at a time. So when the user typed code that had to compile (a one-line function, a new
+# specialization), it waited for the warm-up to finish compiling. During the full 6 s, typed commands had a delay of 202
+# ms at the 95th percentile and up to 310 ms (measured on Julia 1.13.3). Commands that compile nothing had no delay. For
+# this reason:
+# - The warm-up runs in pieces, about one column of one request each, so that a piece compiles for tens of ms (one full
+#   get_children compiled for 1.1 s).
+# - Before each piece, it waits until the session was quiet for WARM_QUIET_S. Quiet means not busy, with no key, no busy
+#   or idle event, and no request from the extension (LAST_ACTIVITY). The warm-up waits while the user types. So a
+#   command rarely meets a piece in progress, and when it does, the piece is short.
 # - Part 1 (list, children, open, page, cells) runs after `using DataFrames`. Part 2, the engine (sort, filter,
 #   search, profile: 4.5 s of the 6), runs only after the user opened a table in the session, because most
 #   sessions that load DataFrames never sort in Env vieweR.
@@ -42,12 +41,12 @@ const WARM_STATE = Ref{Any}(nothing)     # (service, view ID, columns, busy) of 
 const ENGINE_ASKED = Ref(false)
 const ENGINE_STARTED = Ref(false)
 
-"""True when a thread other than the thread of the REPL can run the warm-up."""
+"""True when a thread other than the REPL thread can run the warm-up."""
 can_warm() = Threads.nthreads(:default) >= (Threads.threadpool() === :interactive ? 1 : 2)
 
 """
-On the REPL thread, at idle events: starts the warm-up for a newly loaded DataFrames. `busy` is the busy
-predicate of the session: the warm-up waits while it is true.
+On the REPL thread, at idle events: starts the warm-up for a newly loaded DataFrames. `busy` is the session's busy
+predicate: the warm-up waits while it is true.
 """
 function maybe_warm!(busy=() -> false)
     try

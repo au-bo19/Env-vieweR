@@ -1,22 +1,22 @@
 """Open table views: get_page, get_cell, close_view, and the stale state (view_stale).
 
-A view holds its table through a weak reference when the type permits it (pandas, polars, numpy
-and pyarrow objects permit it). Thus Python frees a frame that the user deletes or gives a new value, also
-while its tab is open. The Source of the adapter also holds no reference to the object.
+A view holds its table through a weak reference when the type allows it (pandas, polars, numpy and pyarrow objects allow
+it). So Python frees a frame that the user deletes or reassigns, even while its tab is open. The Source of the adapter
+also holds no reference to the object.
 
 The stale state (checked at idle events, and before the first page of each generation):
-- the object was freed                       -> view_stale "removed", requests get STALE;
-- the same object, a new shape or new column types -> view_stale "shape_changed", requests get STALE;
-- the path now gives a different object      -> view_stale "data_changed". Pages continue to come from
+- the object was freed                       -> view_stale "removed", requests get STALE.
+- the same object, a new shape or new column types -> view_stale "shape_changed", requests get STALE.
+- the path now gives another object      -> view_stale "data_changed". Pages continue to come from
                                                 the old object while it is alive.
-For a table in a container (d["train"], obj.df) the path tells more than the old object: "data_changed" when it
-gives a different table, also if the old one was freed, and "removed" when it gives no table.
-A derived value (a column of a table, paths.lookup) is a new object at each lookup: only its shape is compared.
+For a table in a container (d["train"], obj.df) the path tells more than the old object: "data_changed" when it gives
+another table, even if the old one was freed, and "removed" when it gives no table. A derived value (a column of a
+table, paths.lookup) is a new object at each lookup: only its shape is compared.
 
-A view also has a sort and a filter (engine/viewjobs.py). Its ViewState holds the visible rows
-(idx, else perm, else all rows). Pages get those rows from each column (Source.write_rows) and carry
-row_ids and nrows_visible. While a sort job shows its first screen, the pages of the first rows come
-from it at the provisional version, and the pages after the first screen wait for the job.
+A view also has a sort and a filter (engine/viewjobs.py). Its ViewState holds the visible rows (idx, else perm, else all
+rows). Pages get those rows from each column (Source.write_rows) and carry row_ids and nrows_visible. While a sort job
+shows its first screen, the pages of the first rows come from that screen at the provisional version. The pages after it
+wait for the job.
 """
 
 from __future__ import annotations
@@ -36,8 +36,8 @@ from .page import PageWriter, cut_utf8, encode_text
 from .paths import holds
 
 
-STALE_TEXT = {"removed": "The variable was removed.", "replaced": "The table was replaced; reopen it.",
-              "shape_changed": "The table changed shape; reopen it."}
+STALE_TEXT = {"removed": "The variable was removed.", "replaced": "The table was replaced. Reopen it.",
+              "shape_changed": "The table changed shape. Reopen it."}
 
 
 class View:
@@ -48,9 +48,9 @@ class View:
         self.id = vid
         self.path = path
         self.derived = derived
-        # The view holds a variable or an entry of a container through a weak reference, so a delete frees it. A
-        # derived value (a DataFrame column opened from the pane) is a temporary object that only the view
-        # refers to. Thus the view holds it through a strong reference. It shares the data of its parent.
+        # The view holds a variable or an entry of a container through a weak reference, so a delete frees it. A derived
+        # value (a DataFrame column opened from the pane) is a temporary object that only the view refers to. So the
+        # view holds it through a strong reference. It shares the data of its parent.
         self.ref: Callable[[], Any]
         if not derived:
             try:
@@ -73,8 +73,8 @@ class View:
         self.stale: Optional[str] = None      # "removed" | "replaced" | "shape_changed" while requests fail
         self.notified: Optional[str] = None   # the last reason sent in view_stale
         self.checked_gen = -1
-        # Only for a preview of a lazy query: the lazy object (a weak reference), its provider (engine/lazy.py), whether
-        # the preview has all rows of the query, and the running size estimate. `ref` then gives the small table.
+        # Only for a preview of a lazy query: the lazy object (a weak reference), its provider (engine/lazy.py), if the
+        # preview has all rows of the query, and the running size estimate. `ref` then gives the small table.
         self.origin: Optional[Callable[[], Any]] = None
         self.provider: Any = None
         self.complete = False
@@ -203,7 +203,7 @@ class Views:
         return None
 
     def _check_origin(self, v: View, resolve: Callable[[list], Any]) -> Optional[str]:
-        """The reason for a preview: its path gives a different object now. The rows stay available: the view holds them."""
+        """The reason for a preview: its path gives another object now. The rows stay available: the view holds them."""
         origin = v.origin()
         try:
             cur = resolve(v.path)
@@ -232,7 +232,7 @@ class Views:
             cur = resolve(v.path)
         except ProtoError as e:
             if e.code != "NOT_FOUND" and obj is not None:
-                return None  # TOO_SLOW: the lookup did not get to the entry, which tells nothing about the table
+                return None  # TOO_SLOW: the lookup did not reach the entry, which says nothing about the table
             cur = None
         except BaseException:
             cur = None
@@ -326,11 +326,11 @@ class Views:
             except ProtoError:
                 raise
             except BaseException:
-                # A different thread, or user code between GIL switches, can change the table while
-                # the agent reads it: then the reply is STALE, not a crash.
+                # Another thread, or user code between GIL switches, can change the table while the agent reads it. The
+                # reply is then STALE, not a crash.
                 if self._changed(v, obj):
                     v.stale = "shape_changed"
-                    raise ProtoError("STALE", "The table changed while it was being read; reopen it.") from None
+                    raise ProtoError("STALE", "The table changed during the read. Reopen it.") from None
                 raise
         else:
             for c in cols:

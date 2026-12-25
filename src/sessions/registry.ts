@@ -3,18 +3,18 @@
  *
  * States
  * - idle: the agent replies. The registry can get its variables.
- * - busy: user code runs. The state starts with a `busy` event, a BUSY error, a list with busy=true, or when the
- *   agent sends nothing for busyTimeoutMs after a request. The last snapshot stays visible. After a timeout, the
- *   state from before it comes back when the agent sends frames again: an idle event comes only after user code.
+ * - busy: user code runs. The state starts with a `busy` event, a BUSY error or a list with busy=true. It also starts
+ *   when the agent sends nothing for busyTimeoutMs after a request. The last snapshot stays visible. After a timeout,
+ *   the state from before it comes back when the agent sends frames again: an idle event comes only after user code.
  * - disconnected: the socket closed. The record stays (in gray) for graceMs. Then the registry removes it.
  *
  * Links and restarts
  * - The agent of a kernel sends back the link ID of the Jupyter bridge (the URI of the notebook) in hello.link_id.
  *   The session keeps it as `linkId`, which follows a notebook that gets a new name (`relink`).
- * - A new session is the restart of an old session when its link matches a session that is disconnected
- *   (in its grace period) or that the registry removed less than restartWindowMs ago. The new session gets
- *   the old label, the registry removes the old record immediately, and it fires `restarted` (session: the
- *   new one, from: the old one) instead of `added` and `removed`.
+ * - A new session counts as the restart of an old one when they have the same link. The old session must be
+ *   disconnected (in its grace period), or the registry removed it less than restartWindowMs ago. The new session gets
+ *   the old label, the registry removes the old record immediately, and it fires `restarted` (session: the new one,
+ *   from: the old one) instead of `added` and `removed`.
  *
  * This module does not import vscode.
  */
@@ -65,7 +65,8 @@ export interface Session {
 
 /**
  * - restarted: `session` replaces `from` (the same link, a new process). Fired instead of added and removed.
- * - label: the label of the session changed (a notebook got a new name, or the newest file of the Interactive Window changed).
+ * - label: the session's label changed (a notebook got a new name, or the newest file of the Interactive Window
+ *   changed).
  */
 export type ChangeKind = 'added' | 'state' | 'vars' | 'removed' | 'restarted' | 'label';
 
@@ -96,7 +97,7 @@ export interface RegistryOptions {
    * False: do this only while a demand for lists exists (`demandListing`): the Variables pane while it is visible.
    */
   autoRefresh: boolean;
-  /** Makes the label of a session (src/sessions/labels.ts). The default is the label of the agent. */
+  /** Makes the label of a session (src/sessions/labels.ts). The default is the agent's label. */
   labeler?: (hello: Hello, linkId: string | undefined) => string;
   /** A new session with the link of a session that the registry removed less than this time ago is its restart (default 60 s). */
   restartWindowMs?: number;
@@ -146,7 +147,7 @@ export class SessionRegistry {
     return best;
   }
 
-  /** Calculates the label of a session again (its link moved, or the newest file of the Interactive Window changed). */
+  /** Computes the label of a session again (its link moved, or the newest file of the Interactive Window changed). */
   relabel(id: string): void {
     const s = this.sessions.get(id);
     if (!s || s.state === 'disconnected') return;
@@ -179,8 +180,8 @@ export class SessionRegistry {
   }
 
   /**
-   * Asks for automatic lists until the caller disposes the returned disposable (the Variables pane while
-   * it is visible). When the demand starts, the registry gets the variables of each session with an old list one time.
+   * Asks for automatic lists until the caller disposes the returned disposable (the Variables pane while it is
+   * visible). When the demand starts, the registry gets the variables of each session with an old list once.
    */
   demandListing(): Disposable {
     this.demand++;
@@ -312,7 +313,7 @@ export class SessionRegistry {
         removed = [...s.vars.keys()].filter((k) => !next.has(k));
         s.vars = next;
       } else {
-        if (since === null) this.log.warn(`${s.label}: agent sent a diff without a baseline; applying it anyway`);
+        if (since === null) this.log.warn(`${s.label}: the agent sent a diff without a baseline. The extension applies it anyway`);
         for (const name of r.removed) s.vars.delete(name);
         for (const v of r.vars) s.vars.set(v.name, v);
       }

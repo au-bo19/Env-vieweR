@@ -16,7 +16,7 @@ export const VENVS = {
   'py314-new': { python: '3.14', packages: ['pandas>=3', 'polars>=2', 'numpy>=2', 'pyarrow', 'duckdb>=2'] },
   'py314-nopa': { python: '3.14', packages: ['pandas>=3', 'polars>=2', 'numpy>=2', 'duckdb>=2'] },
   // Jupyter kernels. Only these venvs contain ipykernel and jupyter_client. The tests start the kernels with
-  // `python -m ipykernel_launcher -f <file>`, thus no kernelspec is installed.
+  // `python -m ipykernel_launcher -f <file>`, so no kernelspec is installed.
   'py314-kernel': { python: '3.14', packages: ['ipykernel', 'jupyter_client', 'pandas>=3', 'polars>=2', 'numpy>=2', 'pyarrow'] },
   // ipykernel 6 still runs on 3.9, and it gives its cell files different names.
   'py39-kernel': { python: '3.9', packages: ['ipykernel>=6,<7', 'jupyter_client', 'pandas', 'numpy'] },

@@ -1,7 +1,7 @@
 // Kernel fault injection, Julia part: real IJulia kernels from the scratch environment
-// (.cache/julia-depot/environments/varpane-kernel), operated by test/support/kernel_client.py in the same way as
-// executeCode of the Jupyter extension operates them, against the real IPC server and session registry.
-// The Python part is agents/python/tests/test_kernel_faults.py.
+// (.cache/julia-depot/environments/varpane-kernel), against the real IPC server and session registry.
+// test/support/kernel_client.py drives them the way executeCode of the Jupyter extension does. The Python part is
+// agents/python/tests/test_kernel_faults.py.
 //
 // The test measures "No output" on IOPub: no stream, display_data, execute_result or error message for a request
 // that Env vieweR caused (the snippet), only their own outputs in user cells, and no output without a parent request.
@@ -141,8 +141,8 @@ describe('Julia kernel fault injection (IJulia)', { skip }, () => {
     RESULTS.cases++;
     const empty = path.join(JL_SCRATCH, 'empty-varpane-depot');
     fs.mkdirSync(empty, { recursive: true });
-    // Not precompiled: a copy of the agents folder (a source path for which no depot has a compile cache. The test
-    // suite of the agent compiles the original into the scratch depot that the kernel uses).
+    // Not precompiled: a copy of the agents folder (a source path for which no depot has a compile cache. The agent's
+    // test suite compiles the original into the scratch depot that the kernel uses).
     const copy = path.join(REPO, '.cache', 'agents-uncompiled');
     fs.rmSync(copy, { recursive: true, force: true });
     fs.cpSync(path.join(REPO, 'agents', 'julia'), path.join(copy, 'julia'), { recursive: true });
@@ -245,7 +245,7 @@ describe('Julia kernel fault injection (IJulia)', { skip }, () => {
       const io = await k.iopub();
       RESULTS.orphan_outputs += io.orphans.length;
       assert.deepEqual(io.orphans, [], 'output without a parent request (an agent task wrote to stdout or stderr)');
-      // Hooks never raise an exception into a cell: break the queues of the agent, then run cells.
+      // Hooks never raise an exception into a cell: break the agent's queues, then run cells.
       await k.run('let VA = Base.loaded_modules[Base.PkgId(Base.UUID("370917b8-0573-44bd-a6dc-d8fdacce4469"), "VarPaneAgent")]; a = VA.AGENT[]; close(a.q); close(a.events); end; nothing', true);
       for (const c of ['p = 1;', 'error("again")', 'q = 2;']) {
         const r = await cell(k, c);

@@ -1,13 +1,13 @@
 /**
  * The socket path and the token of this window.
  *
- * The two values stay the same for a workspace when the window reloads and when the extension host
- * restarts: workspaceState keeps the path suffix, and SecretStorage keeps the token. Terminal REPLs
- * continue to run after a reload (the persistent terminal sessions of VS Code) and keep the VARPANE_IPC
- * and VARPANE_TOKEN values that they started with. Thus their agents connect again to the reloaded window.
+ * Both values stay the same for a workspace when the window reloads and when the extension host restarts.
+ * workspaceState keeps the path suffix, and SecretStorage keeps the token. Terminal REPLs continue to run after a
+ * reload (the persistent terminal sessions of VS Code) and keep the VARPANE_IPC and VARPANE_TOKEN values that they
+ * started with. So their agents reconnect to the reloaded window.
  *
- * The window uses a new random path and token when a different window already serves the stable path
- * (a second window on the same folder), or when SecretStorage is not available.
+ * The window uses a new random path and token when another window already serves the stable path (a second window on
+ * the same folder), or when SecretStorage is not available.
  * This module does not import vscode.
  */
 import { randomBytes } from 'node:crypto';
@@ -71,7 +71,7 @@ export async function chooseEndpoint(state: StateStore, secrets: SecretStore): P
       await secrets.store(TOKEN_KEY(id), token);
     }
     const path = makeIpcPath(id);
-    if (await isServed(path)) return freshEndpoint(); // a different window serves this workspace
+    if (await isServed(path)) return freshEndpoint(); // another window serves this workspace
     return { path, token, stable: true };
   } catch {
     return freshEndpoint();

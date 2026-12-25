@@ -1,9 +1,9 @@
 """Engine columns: the data that sorts, filters and profiles read.
 
-The Source of each adapter changes one of its columns into one of these with `engine_column(obj, col)`, on
-the worker thread of the agent while the session is idle. They hold the live buffers of the column (no copy).
-The job threads read them later. If a user command changes values in place in the meantime, the order of a
-sort becomes inconsistent, but it never becomes incorrect: the sorts always make a permutation.
+The Source of each adapter changes one of its columns into one of these with `engine_column(obj, col)`, on the agent's
+worker thread while the session is idle. They hold the column's live buffers (no copy). The job threads read them later.
+If a user command changes values in place in the meantime, the order of a sort can become inconsistent, but the result
+is always a valid permutation.
 
 - NumCol     numbers, booleans, dates, datetimes, durations, times: a numpy array of values in the
              protocol unit of the column (datetimes as int64), with a validity mask and/or a sentinel
@@ -15,8 +15,7 @@ sort becomes inconsistent, but it never becomes incorrect: the sorts always make
              have, and the numbers of a MultiIndex level. In the job it becomes a NumCol (ready()).
 - ArrowStr   an Arrow string or large_string Array, or a ChunkedArray (filters and profiles only).
 - ObjStr     a numpy object array of str and missing values (pandas object and python-storage strings).
-             Converted to Arrow one time, with a budget check, and cached on the view until the column gets
-             a different array.
+             Converted to Arrow once, with a budget check, and cached on the view until the column gets another array.
 - PolarsStr  a polars String or Categorical Series: sorted and filtered with the methods of polars.
 - PyCol      a Python list (sessions without numpy, the virtual tables of the test fixtures): the engine in
              pure Python.
@@ -268,8 +267,8 @@ def _parts(arr: Any, idx: Any) -> Iterator[Any]:
 
 
 def pieces(arr: Any, idx: Any) -> Iterator[Any]:
-    """_parts, with the small parts joined into copies of approximately PIECE_ROWS rows. A slice of a large
-    chunk is no copy. Always gives one Array or more. A generator: the caller needs one copy at a time."""
+    """_parts, with the small parts joined into copies of about PIECE_ROWS rows. A slice of a large chunk is no copy.
+    Always gives one Array or more. A generator: the caller needs one copy at a time."""
     pa = pa_mod()
     small: List[Any] = []
     rows = size = 0
@@ -306,7 +305,7 @@ def one_string_chunk(arr: Any) -> Any:
 
 
 class ArrowValues:
-    """The numpy values of a fixed-width Arrow column (or its validity), decoded for the rows that are read: a
+    """The numpy values of a fixed-width Arrow column (or its validity), decoded only for the rows that are read. So a
     filter or a profile makes no copy of the column. NumCol.values and NumCol.valid can be one of these."""
 
     def __init__(self, arr: Any, decode: Callable[[Any], Any], dtype: Any) -> None:
@@ -374,8 +373,8 @@ def _codes(idx: Any) -> Any:
 
 
 class ArrowCol(ECol):
-    """An Arrow column that no code has read yet. The worker makes it while the session is idle, and it only
-    holds references to the chunks, which cannot change. The job calls ready() after the memory check."""
+    """An Arrow column that no code read yet. The worker makes it while the session is idle, and it only holds
+    references to the chunks, which cannot change. The job calls ready() after the memory check."""
     kind = "arrow"
 
     def __init__(self, info: Dict[str, Any], arr: Any) -> None:
@@ -489,8 +488,7 @@ def from_arrow(info: Dict[str, Any], arr: Any) -> ECol:
 
 
 def from_numpy(info: Dict[str, Any], values: Any, valid: Any = None) -> ECol:
-    """An engine column for a numpy array (datetime64 and timedelta64 as int64 in the unit of the column, dates as
-    days)."""
+    """An engine column for a numpy array (datetime64 and timedelta64 as int64 in the column's unit, dates as days)."""
     np = np_mod()
     k = values.dtype.kind
     if k in "iufb":

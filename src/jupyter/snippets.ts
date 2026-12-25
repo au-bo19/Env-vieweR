@@ -1,6 +1,6 @@
 /**
- * The injection snippets of the Jupyter bridge. This module does not import vscode: Node tests examine it,
- * and test/support/kernel_client.py makes the same text (a test compares the two).
+ * The injection snippets of the Jupyter bridge. This module does not import vscode: Node tests cover it, and
+ * test/support/kernel_client.py makes the same text (a test compares both).
  *
  * A snippet contains no token and no socket path: a local kernel gets VARPANE_* from the environment of
  * the extension host (`envViewer.nativeRepl.injectProcessEnv`, on by default). Without these variables, the
@@ -8,7 +8,10 @@
  * These are visible on IOPub and in the Jupyter log at the Trace level (docs/SECURITY.md).
  */
 
-/** A string literal that is valid in Python and in Julia (JSON escapes are valid in the two languages. `$` is escaped for Julia). */
+/**
+ * A string literal that is valid in Python and in Julia (JSON escapes are valid in both languages, and `$` is escaped
+ * for Julia).
+ */
 function literal(s: string, julia: boolean): string {
   const j = JSON.stringify(s);
   return julia ? j.replaceAll('$', '\\$') : j;

@@ -105,7 +105,7 @@ class IterSpy:
 
 
 class BadKey:
-    """A dict key whose __eq__ and __hash__ operate incorrectly after insertion."""
+    """A dict key whose __eq__ and __hash__ misbehave after insertion."""
 
     armed = False
 

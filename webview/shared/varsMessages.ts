@@ -1,6 +1,6 @@
 /**
- * The message contract between the extension (src/views/variablesView.ts, variablesModel.ts) and
- * the Variables pane webview (webview/variables/). Types only. The two sides import this file.
+ * The message contract between the extension (src/views/variablesView.ts, variablesModel.ts) and the Variables pane
+ * webview (webview/variables/). Types only. Both sides import this file.
  *
  * As in messages.ts, each message carries `epoch`, a random number that the webview selects each time its
  * document loads. Each side discards the messages of a different epoch.
@@ -48,7 +48,7 @@ export interface VProbeResultMsg { kind: 'probeResult'; epoch: number; probe: nu
 export interface VPinMsg { kind: 'pin'; epoch: number; pinned: boolean }
 /** The text of the search field changed (empty: back to the tree). */
 export interface VSearchMsg { kind: 'search'; epoch: number; req: number; query: string }
-/** The search field got the focus: the extension gets the variables of each session with an old list, one time. */
+/** The search field got the focus: the extension gets the variables of each session with an old list, once. */
 export interface VSearchFocusMsg { kind: 'searchFocus'; epoch: number }
 /** Enter on a result: show that session (without the pin) and show the variable. */
 export interface VRevealMsg { kind: 'reveal'; epoch: number; sessionId: string; name: string }
@@ -64,10 +64,10 @@ export type FromPane = VReadyMsg | VSelectMsg | VGetChildrenMsg | VOpenMsg | VCo
 // ---- extension → webview ------------------------------------------------------------------------
 
 /**
- * The live sessions and the session on the screen. Sent each time a session is added, removed or gets a new
- * label, and at each change. `seq` increases with each message (tests record when the webview applied it: the
- * follow latency). `restart`: the restart of the session replaced the session on the screen. The webview keeps
- * the expanded rows by path. `notice`: a line for the empty state (for example, Jupyter access denied).
+ * The live sessions and the session on the screen. Sent each time a session is added, removed or gets a new label, and
+ * at each change. `seq` increases with each message (tests record when the webview applied it: the follow latency).
+ * `restart`: the session's restart replaced the session on the screen. The webview keeps the expanded rows by path.
+ * `notice`: a line for the empty state (for example, Jupyter access denied).
  */
 export interface VSessionsMsg {
   kind: 'sessions'; epoch: number; list: SessionSummary[]; current: string | null; pinned: boolean; seq: number;
@@ -82,9 +82,9 @@ export interface VStateMsg { kind: 'state'; epoch: number; sessionId: string; st
 export interface VChildrenMsg { kind: 'children'; epoch: number; req: number; items: VarInfo[]; total: number | null }
 export interface VChildrenErrorMsg { kind: 'childrenError'; epoch: number; req: number; code: ErrorCode; message: string }
 /**
- * For tests only: reply with probeResult. With `bench`, first draw that number of synthetic variables. With
- * `type`, first put that text in the search field, as if the user typed it. With `enterHit`, push Enter on that result.
- * With `expand`, click the expand arrow of that top-level variable (it toggles).
+ * For tests only: reply with probeResult. With `bench`, first draw that number of synthetic variables. With `type`,
+ * first put that text in the search field, as if the user typed it. With `enterHit`, press Enter on that result. With
+ * `expand`, click the expand arrow of that top-level variable (it toggles).
  */
 export interface VProbeMsg { kind: 'probe'; epoch: number; probe: number; bench?: number; type?: string; enterHit?: number; expand?: string }
 /** The results for the query of search request `req` (sent again when lists arrive). */
@@ -125,8 +125,8 @@ export interface PaneSnapshot {
   searchTotal: number;
   emptyText: string;
   /**
-   * The column layout: the width of the pane, the column headers on the screen (a narrow pane hides Size, then
-   * Type), the width of the Value column, and the row elements whose content is higher than 22 px (none expected).
+   * The column layout: the width of the pane, the column headers on the screen (a narrow pane hides Size, then Type)
+   * and the width of the Value column. Also the row elements whose content is higher than 22 px (none expected).
    */
   layout: { width: number; columns: string[]; valueWidth: number; rowsOverflowing: number };
   /** For the soak test: the JS heap in use of the webview (MB), or null where the browser does not give it. */

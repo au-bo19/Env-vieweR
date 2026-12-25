@@ -50,8 +50,8 @@ def main():
     si.wShowWindow = 0  # SW_HIDE
     p = subprocess.Popen([py, "-s", "-i", "-q"], creationflags=subprocess.CREATE_NEW_CONSOLE, startupinfo=si)
     print(json.dumps({"event": "started", "pid": p.pid}), flush=True)
-    # Wait for "go" on stdin: the test sends it when the REPL is ready (its agent connected), because
-    # _pyrepl can discard the keys that come before it prepares the console.
+    # Wait for "go" on stdin. The test sends it when the REPL is ready (its agent connected), because _pyrepl can
+    # discard keys that arrive before it prepares the console.
     sys.stdin.readline()
     time.sleep(0.5)
     k32.FreeConsole()
@@ -76,5 +76,5 @@ if __name__ == "__main__":
         main()
     except BaseException:
         import traceback
-        # stdout is a pipe to the test, so this continues to operate after FreeConsole.
+        # stdout is a pipe to the test, so this keeps working after FreeConsole.
         print(json.dumps({"event": "error", "traceback": traceback.format_exc()}), flush=True)

@@ -1,19 +1,17 @@
 /**
  * The soak test: `npm run integration -- --suite soak [--minutes N] [--seed N]`.
  *
- * Sessions, all at the same time: the mock agent (30M × 30), a Python 3.14 terminal REPL (_pyrepl) with
- * pandas 3 and polars 2, a Julia REPL through the startup line, the Native REPL server, a Python notebook
- * through the copied Jupyter extension, and an IJulia kernel that test/support/kernel_client.py operates
- * directly (VS Code cannot select a Julia kernel without user input). The real sessions hold the
- * 5M × 20 reference tables.
+ * These sessions run at the same time: the mock agent (30M × 30), a Python 3.14 terminal REPL (_pyrepl) with pandas 3
+ * and polars 2, a Julia REPL through the startup line, the Native REPL server, a Python notebook through the copied
+ * Jupyter extension, and an IJulia kernel. test/support/kernel_client.py drives the IJulia kernel directly, because VS
+ * Code cannot select a Julia kernel without user input. The real sessions hold the 5M × 20 reference tables.
  *
- * One seeded generator selects weighted actions (WEIGHTS) one after the other, as one user would. Busy user
- * code runs in its session while the next actions continue. The driver logs each action. A failure keeps the
- * seed and the last 500 actions. Monitors examine the liveness (pids, terminal exits, webview heartbeats),
- * grids that do not draw, memory (every 60 s) and errors (each error reply, by code and method). Checkpoints
- * put all sessions back into the same state, run a garbage collection and sample the memory. The pass
- * criteria compare the first checkpoint with the last. The session part of each action is one line:
- * bench/soak.py and bench/soak.jl.
+ * One seeded generator selects weighted actions (WEIGHTS) one after the other, as one user would. Busy user code runs
+ * in its session while the next actions continue. The driver logs each action. A failure keeps the seed and the last
+ * 500 actions. Monitors check the liveness (pids, terminal exits, webview heartbeats), grids that do not draw, memory
+ * (every 60 s) and errors (each error reply, by code and method). Checkpoints put all sessions back into the same
+ * state, run a garbage collection and sample the memory. The pass criteria compare the first checkpoint with the last.
+ * The session part of each action is one line: bench/soak.py and bench/soak.jl.
  */
 import * as vscode from 'vscode';
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
@@ -98,7 +96,7 @@ interface SoakSession {
   down: boolean;
   /** The driver recorded a crash: the main loop starts the session again. */
   needsRestart: boolean;
-  /** The busy code of the driver runs until this time. */
+  /** The driver's busy code runs until this time. */
   busyUntil: number;
   /** The reference tables that the session holds. */
   tables: string[];
@@ -268,10 +266,10 @@ class Soak {
     fs.mkdirSync(this.probeDir, { recursive: true });
     this.ws = process.env.VARPANE_NB_WS ?? path.join(this.dir, 'ws');
     fs.mkdirSync(this.ws, { recursive: true });
-    // Every hour for 8 hours, every few minutes for 10 minutes (the criteria compare the first checkpoint with the last).
-    // At most 15 min between checkpoints: agents restart approximately every half hour (restart and disconnect
-    // actions), and the memory check compares each process over the warm checkpoints that occurred during its
-    // life. With checkpoints 52.5 min apart, a 7-hour run compared no process.
+    // Every hour for 8 hours, every few minutes for 10 minutes (the criteria compare the first checkpoint with the
+    // last). At most 15 min between checkpoints. Agents restart about every half hour (restart and disconnect actions),
+    // and the memory check compares each process over the warm checkpoints during its life. With checkpoints 52.5 min
+    // apart, a 7-hour run compared no process.
     this.checkpointMs = Math.min(15, Math.max(Math.min(2, this.minutes / 2), this.minutes / 8)) * 60_000;
     this.probeMs = Math.min(5 * 60_000, this.checkpointMs / 2);
   }
@@ -422,7 +420,7 @@ class Soak {
         }
       }
     });
-    // A session that connects again (same pid) or restarts (same notebook link) takes the key.
+    // A session that reconnects (same pid) or restarts (same notebook link) takes the key.
     const regSub = this.api.registry.onDidChange(({ session, kind }) => {
       if (kind !== 'added' && kind !== 'restarted') return;
       for (const ss of this.sessions) {
@@ -476,7 +474,9 @@ class Soak {
     }
   }
 
-  /** Checks the result of a run: an exception that reached the session is a failure (the code of the driver never raises). */
+  /**
+   * Checks the result of a run: an exception that reached the session is a failure (the driver's code never raises).
+   */
   checkRun(ss: SoakSession, code: string, r: RunResult): RunResult {
     if (r.last) this.fail('session-exception', { last: r.last, after: code.slice(0, 200) }, ss.key);
     if (r.helper?.length) this.note('helper-error', { errors: r.helper, after: code.slice(0, 200) }, ss.key);
@@ -893,10 +893,10 @@ class Soak {
   }
 
   /**
-   * Waits until the change after `before` is applied (a new view version, a new error sentence) and no job
-   * runs. A change that sends nothing (the same sort again) is complete after 3 s. The driver cancels a job that
-   * still runs at the timeout, as a user would (the slow regular expression of the driver on the 30M rows of the
-   * mock runs for many minutes). It is an anomaly only if Cancel does not stop it within 30 s.
+   * Waits until the change after `before` is applied (a new view version, a new error sentence) and no job runs. A
+   * change that sends nothing (the same sort again) is complete after 3 s. The driver cancels a job that still runs at
+   * the timeout, as a user would (the slow regular expression of the driver on the mock's 30M rows runs for many
+   * minutes). It counts as an anomaly only if Cancel does not stop it within 30 s.
    */
   private async jobEnd(t: SoakTab, before: GridSnapshot | undefined, timeoutMs = 90_000): Promise<{ ok: boolean; snap: GridSnapshot | undefined; ms: number }> {
     const t0 = Date.now();
@@ -1031,7 +1031,7 @@ class Soak {
     return { tab: x.t.name, session: x.t.ss.key, clicks, keys: w.snap?.sortKeys?.map((k) => `${k.col}${k.desc ? 'd' : 'a'}`), error: w.snap?.errorText, ms: w.ms, nrows: w.snap?.nrows };
   }
 
-  /** A filter from the profile of the column (the driver asks the agent, as the widget does). */
+  /** A filter from the column's profile (the driver asks the agent, as the widget does). */
   private async profile(t: SoakTab, col: number, kind: 'range' | 'levels'): Promise<RangeProfile | LevelsProfile | undefined> {
     const v = t.panel.relay.view;
     const s = t.ss.s;
@@ -1154,7 +1154,7 @@ class Soak {
     try {
       return await this.cancelOn(t, x.snap, cols);
     } finally {
-      t.ss.control('jobdelay 0'); // also when the action fails: a delay that stays on makes all later jobs slow
+      t.ss.control('jobdelay 0'); // even when the action fails: a delay that stays on makes all later jobs slow
     }
   }
 
@@ -1345,7 +1345,7 @@ class Soak {
       await until(() => !alive(old), 5000);
       return { session: 'mock', dropped: true, ...(await this.restartSession(ss, 'mock drop') as object) };
     }
-    // The extension drops the socket. The agent connects again with backoff (safety rule 9).
+    // The extension drops the socket. The agent reconnects with backoff (safety rule 9).
     const old = ss.s!;
     ss.down = true;
     const t0 = Date.now();
@@ -1489,7 +1489,7 @@ class Soak {
           this.fail('crash', { why: 'the agent process is gone', pid: ss.pid, sessionState: ss.s?.state, lastActions: this.ring.slice(-5).map((r) => `${r.i} ${r.action}`) }, ss.key);
           ss.needsRestart = true;
         } else if (ss.s?.state === 'disconnected' && Date.now() - (ss.s.disconnectedAt ?? Date.now()) > 30_000 && this.notedDisconnect.get(ss.key) !== ss.s.id) {
-          // The agent is alive, but its session stayed disconnected: it did not connect again.
+          // The agent is alive, but its session stayed disconnected: it did not reconnect.
           this.notedDisconnect.set(ss.key, ss.s.id);
           this.fail('no-reconnect', { pid: ss.pid, since: ss.s.disconnectedAt }, ss.key);
         }
@@ -1585,7 +1585,7 @@ class Soak {
     return s;
   }
 
-  /** Every 60 s: the memory, and a heartbeat from each visible webview (3 missed heartbeats in sequence are a failure). */
+  /** Every 60 s: the memory, and a heartbeat from each visible webview (3 missed heartbeats in a row are a failure). */
   private async minuteSample(): Promise<void> {
     if (this.monitorBusy.mem || this.stopping || this.inCheckpoint) return;
     this.monitorBusy.mem = true;
@@ -1778,10 +1778,10 @@ class Soak {
     const setup = this.failures.filter((f) => f.kind === 'setup');
     // Memory: the host from the first checkpoint to the last. Each agent process over the checkpoints that occurred
     // during its life, from its first warm checkpoint (at least one interval after its start: the compiler and the
-    // caches warm up first) to its last. A process with fewer than two warm checkpoints is not compared. For Julia,
-    // the measure is the heap in use after the full collection of the checkpoint (its private bytes keep the memory
-    // that the collector freed, and change by some hundred MB in the two directions). For the other processes, the
-    // measure is the private bytes. The mock is a test double: the result shows it, but does not judge it.
+    // caches warm up first) to its last. A process with fewer than two warm checkpoints is not compared. For Julia, the
+    // measure is the heap in use after the full collection of the checkpoint (its private bytes keep the memory that
+    // the collector freed, and change by a few hundred MB in both directions). For the other processes, the measure is
+    // the private bytes. The mock is a test double: the result shows it, but does not judge it.
     const cps = this.checkpoints;
     const growth: Record<string, unknown> = {};
     let memOk = true;
@@ -1810,7 +1810,7 @@ class Soak {
         }
         const judged = key !== 'mock';
         if (judged && worst >= 100) memOk = false;
-        // A run of one hour or more must compare each judged session. A shorter run can be unable to do this.
+        // A run of one hour or more must compare each judged session. A shorter run may not be able to do this.
         if (judged && compared.length === 0 && this.minutes >= 60) memOk = false;
         growth[key] = compared.length
           ? { measure: julia ? 'live heap' : 'private bytes', maxGrowthMB: r1(worst), compared, notCompared: pids.length - compared.length, ...(judged ? {} : { note: 'reported, not judged (test double)' }) }

@@ -1,7 +1,7 @@
 // The fault-injection tests, end to end: a real Julia REPL (hidden console, Windows) that the startup.jl line loads,
 // with the hostile values of agents/julia/VarPaneAgent/test/support/Hostile.jl. Each request goes over the socket.
-// After that, the REPL must show no error, warning or stack trace, its error state must be clean, the agent must
-// never have called the forbidden methods, and the REPL must still operate.
+// After that, the REPL must still work, show no error, warning or stack trace, and have a clean error state. The agent
+// must never call the forbidden methods.
 import { after, before, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
@@ -51,8 +51,8 @@ describe('Julia fault injection in a real REPL', { skip: julia ? false : 'no Jul
 
   const names = ['bad_vec', 'hang_vec', 'bad_props', 'bad_dict', 'show_throws', 'show_loops', 'show_spins', 'show_huge', 'show_ok',
     'gen', 'imap', 'ifilter', 'countfrom', 'stateful', 'chan', 'cyc', 'self_list', 'deep', 'many_bad'];
-  // The methods that list, children and open must never call. A value preview can call them (it runs the `show` of
-  // the value on request, on a different thread), so the previews come after this check.
+  // The methods that list, children and open must never call. A value preview can call them (it runs the `show` of the
+  // value on request, on another thread), so the previews come after this check.
   const FORBIDDEN = ':size, :length, :getindex, :hang_size, :getproperty, :propertynames, :dict_length, :dict_iterate, :gen, :imap, :ifilter, :channel_put';
   async function replCheck(): Promise<string> {
     repl.control(`println("VP_" * "RESULT ", Base.MainInclude.err === nothing, " ", [k for k in (${FORBIDDEN}) if get(Hostile.CALLS, k, 0) != get(vp_calls0, k, 0)], " ", 6 * 7, " VP_" * "END")`);
@@ -100,7 +100,7 @@ describe('Julia fault injection in a real REPL', { skip: julia ? false : 'no Jul
     assert.equal(await sortCode(2), 'UNSUPPORTED');
     assert.equal(await call('set_filter', { view_id: vid, filters: [{ col: 1, op: 'is_missing' }] }), 'UNSUPPORTED');
     assert.equal(await call('set_filter', { view_id: vid, filters: [{ col: 3, op: 'regex', text: '(a+)+$' }] }), 'BAD_REQUEST');
-    // A command typed while a sort runs: the job stops for it. The two complete.
+    // A command typed while a sort runs: the job stops for it. Both complete.
     const sorting = conn.request('set_sort', { view_id: vid, keys: key(0) } as never);
     await sleep(30);
     repl.control('vp_sum = sum(sqrt, vp_t.x); println("VP_" * "SUM ", vp_sum > 0)');

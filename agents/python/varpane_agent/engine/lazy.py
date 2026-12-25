@@ -1,7 +1,7 @@
 """Previews of lazy queries, and the estimate of the size of their full result.
 
-This is the only code that evaluates a lazy object, and only after a request of the user (open_view with
-`preview`). The variable list never does it.
+This is the only code that evaluates a lazy object, and only after a user request (open_view with `preview`). The
+variable list never does it.
 
 Preview: the first PREVIEW_ROWS rows of the query, made on a thread of the agent. The view holds the small result.
 A query with a sort, a join or a group-by can still read all its input to make these rows.
@@ -9,7 +9,7 @@ A query with a sort, a join or a group-by can still read all its input to make t
 Estimate: rows * bytes for each row. The quick mode does only work that is local, cheap and has a time limit.
 
 Each library has a provider, a module with these functions:
-    preview(job, obj, namespace)    -> a small table that has an adapter. `namespace`: the variables of the user
+    preview(job, obj, namespace)    -> a small table that has an adapter. `namespace`: the user's variables
     estimate(job, obj, table, full) -> the result of estimate_collect. `table` is the preview
     size(table)                     -> the bytes of a preview that has all rows
     collect_call()                  -> the method that gives the user all rows, for the texts of the viewer

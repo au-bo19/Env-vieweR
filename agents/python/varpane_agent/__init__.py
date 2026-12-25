@@ -1,13 +1,13 @@
 """The Env vieweR agent for Python sessions: standard library only, Python 3.9 and newer.
 
 agents/python/bootstrap/sitecustomize.py loads it when VARPANE_IPC is set:
-- start_repl() from sys.__interactivehook__ (terminal REPL: basic or _pyrepl);
-- start_ipython() when IPython in a terminal starts its prompt;
+- start_repl() from sys.__interactivehook__ (terminal REPL: basic or _pyrepl).
+- start_ipython() when IPython in a terminal starts its prompt.
 - start_native_repl() in the Native REPL server of the Python extension (python_server.py).
 The injection snippet of the Jupyter bridge calls start_kernel(link_id) in an IPython kernel.
 attach(file) starts the agent by hand in any session ("Env vieweR: Attach to Session…" types the line).
 
-Each entry point catches all exceptions: nothing that the agent does can reach the REPL or the cell of the user.
+Each entry point catches all exceptions: nothing that the agent does can reach the REPL or the user's cell.
 """
 
 __version__ = "0.5.0"
@@ -38,9 +38,9 @@ def _label(suffix: str) -> str:
 
 
 def _quiet_warnings() -> None:
-    """Python assigns the warnings that occur while the agent reads user objects (a pandas FutureWarning in an
-    adapter, a numpy RuntimeWarning) to the modules of the agent. In a kernel, stderr is the output of the
-    running cell, so the agent ignores them there. In other sessions, they would reach the REPL."""
+    """Python assigns the warnings that occur while the agent reads user objects (a pandas FutureWarning in an adapter,
+    a numpy RuntimeWarning) to the agent's modules. In a kernel, stderr is the output of the running cell, so the agent
+    ignores them there. In other sessions, they would reach the REPL."""
     try:
         import warnings
         for f in warnings.filters:
@@ -169,7 +169,7 @@ def _start_ipython(shell, ipc: str, token: str, link_id):
 
 
 def start_ipython():
-    """IPython in a terminal. The shim calls this function immediately before the first prompt."""
+    """IPython in a terminal. The shim calls this function right before the first prompt."""
     global _agent
     try:
         if _agent is not None:
@@ -184,7 +184,7 @@ def start_ipython():
         from .hooks import ipython_shell
         shell = ipython_shell()
         if shell is None:
-            log.warn("start_ipython: no IPython shell in this process; staying off")
+            log.warn("start_ipython: no IPython shell in this process, so the agent stays off")
             return None
         import sys
         _agent = _start_ipython(shell, env[0], env[1], None)
@@ -202,9 +202,9 @@ def start_ipython():
 def start_kernel(link_id):
     """The snippet of the Jupyter bridge calls this function in an IPython kernel.
 
-    A second call in the same process with the same link ID does nothing. With a different link ID (the
-    notebook got a new name), the agent restarts, so that the extension sees the new link.
-    Stays off without an IPython shell, or without VARPANE_IPC in the environment of the kernel."""
+    A second call in the same process with the same link ID does nothing. With a different link ID (the notebook got a
+    new name), the agent restarts, so that the extension sees the new link. Stays off without an IPython shell, or
+    without VARPANE_IPC in the kernel's environment."""
     global _agent
     try:
         from . import log
@@ -220,7 +220,7 @@ def start_kernel(link_id):
         from .hooks import ipython_shell
         shell = ipython_shell()
         if shell is None:
-            log.warn("start_kernel: no IPython shell in this process; staying off")
+            log.warn("start_kernel: no IPython shell in this process, so the agent stays off")
             return None
         if _agent is not None:
             log.info(f"start_kernel: replacing the running {_agent.kind} agent (link {_agent.link_id!r} -> {link!r})")
@@ -260,9 +260,9 @@ def attach(file=None, namespace=None):
 
         import sys; sys.path.append(r"<agents>/python"); import varpane_agent; varpane_agent.attach(r"<file>")
 
-    `file` is the single-use attach file that contains the socket path and the token, so that nobody types the
-    token. A session whose environment already has VARPANE_IPC uses that value and ignores the values of the file.
-    The namespace is the user_ns of IPython, the USER_GLOBALS of the Native REPL, or the globals of the caller.
+    `file` is the single-use attach file that contains the socket path and the token, so that nobody types the token. If
+    the environment of the session already has VARPANE_IPC, the session uses that value and ignores the ones in the
+    file. The namespace is the user_ns of IPython, the USER_GLOBALS of the Native REPL, or the globals of the caller.
     Returns None, so that a REPL shows nothing."""
     global _agent
     try:

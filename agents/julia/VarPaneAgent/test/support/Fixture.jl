@@ -1,9 +1,9 @@
 # The session conformance fixture "standard-v1" for the Julia agent (protocol/README.md).
 #
-# mix() and cell() make exactly the same values as agents/mock/table.ts: UInt32 arithmetic (where `*` wraps as
-# Math.imul does), `>>` on UInt32 for `>>>`, and `% Int32` for `| 0`. `big` (30,000,000 × 30) and `small` are
-# virtual tables, served through a test-only adapter whose source calculates each page on request and writes
-# it with the real PageWriter of the agent. bench/conformance_real.jl makes a real 30M × 30 DataFrame.
+# mix() and cell() make exactly the same values as agents/mock/table.ts: UInt32 arithmetic (where `*` wraps as Math.imul
+# does), `>>` on UInt32 for `>>>`, and `% Int32` for `| 0`. `big` (30,000,000 × 30) and `small` are virtual tables. A
+# test-only adapter serves them: its source computes each page on request and writes it with the agent's real
+# PageWriter. bench/conformance_real.jl makes a real 30M × 30 DataFrame.
 #
 # In a REPL:  include(".../Fixture.jl"); VarPaneFixture.install()
 module VarPaneFixture
@@ -126,7 +126,8 @@ function cell(kind::Symbol, r::Integer, c::Integer)
     error("unknown kind $kind")
 end
 
-"""A deterministic table whose cells are calculated on request (mutable, so that views hold it through a weak reference)."""
+"""A deterministic table whose cells are computed on request (mutable, so that views hold it through a weak reference).
+"""
 mutable struct VirtualTable
     nrows::Int
     kinds::Vector{Symbol}
@@ -150,7 +151,7 @@ function cell_text(t::VirtualTable, r::Integer, c::Integer)
     v = cell(kind, r, c + t.seed)
     v === nothing && return nothing
     (kind === :cat || kind === :cat2) && return levels_of(kind)[v + 1]
-    kind === :date && return string(v)  # days since 1970-01-01 (Dates is not necessary here)
+    kind === :date && return string(v)  # days since 1970-01-01 (Dates is not needed here)
     kind === :dt_tz && return "$v ns ($TZ)"
     kind === :bool && return v ? "true" : "false"
     string(v)
@@ -214,7 +215,7 @@ function _write_rows!(s::VSource, x, w::V.PageWriter, col::Int, rows, dk::Dict{S
     nothing
 end
 
-"""The engine snapshot of a column, from its cells (in the units of the column: dates in days, datetimes in ns)."""
+"""The engine snapshot of a column, from its cells (in the column's units: dates in days, datetimes in ns)."""
 function V.src_snapshot(s::VSource, x, col::Int)
     info = s.columns[col + 1]
     info["sortable"] === true || throw(V.unsortable_error(info))

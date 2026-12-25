@@ -1,6 +1,6 @@
 /**
- * The texts of the banner above a preview of a lazy query. The banner always tells that the rows are only a preview,
- * and what the full result would be. Node tests examine it (test/previewText.test.ts).
+ * The texts of the banner above a preview of a lazy query. The banner always says that the rows are only a preview, and
+ * what the full result would be. Node tests cover it (test/previewText.test.ts).
  */
 import type { PreviewSize } from './messages.ts';
 import { formatBytes } from './bytes.ts';
@@ -17,7 +17,7 @@ export const COLLECT_CALL = 'collect()';
 export const previewTitle = (call?: string) =>
   `Sort, filter and search use only these rows. To see all rows, collect the lazy object into a variable${call ? ` with ${call}` : ''} and open that variable.`;
 export const countTitle = (call = COLLECT_CALL) =>
-  `Does about the same work as ${call}: it runs the full query in your session, which can take as long and use a lot of memory. The rows are not kept.`;
+  `Does about the same work as ${call}: it runs the full query in your session. This can take as long and use a lot of memory. Env vieweR does not keep the rows.`;
 /** Next to the buttons that run the full query. */
 export const countNote = (call = COLLECT_CALL) => `Runs the full query, like ${call}`;
 
@@ -44,7 +44,7 @@ export function previewSizeText(s: PreviewSize, call = COLLECT_CALL): { text: st
       return { text: `${SIZE} unknown`, button: 'Run query to estimate', note: countNote(call) };
     case 'failed':
       return {
-        text: s.code === 'BUSY' ? 'The session is busy; try again when it finishes.' : errorText('preview', s.code, s.message).text,
+        text: s.code === 'BUSY' ? 'The session is busy. Try again when it finishes.' : errorText('preview', s.code, s.message).text,
         button: 'Try again', note: countNote(call), error: true,
       };
   }

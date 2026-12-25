@@ -1,15 +1,15 @@
 // Runs src/integration.ts in a real VS Code window without a person, with a temporary profile:
-//   npm run integration                       the self-check, the mock and Python sessions (some minutes)
-//   npm run bench:grid [-- --soak-ms N]       the full grid benchmark (approximately 15 minutes; keep the window visible)
+//   npm run integration                       the self-check, the mock and Python sessions (a few minutes)
+//   npm run bench:grid [-- --soak-ms N]       the full grid benchmark (about 15 minutes; keep the window visible)
 //   npm run bench:py                          the time from open to the first paint of 30M-row pandas and polars tables
-//   npm run integration -- --suite settings   the envViewer.* settings of the profile apply (some seconds)
+//   npm run integration -- --suite settings   the envViewer.* settings of the profile apply (a few seconds)
 //   npm run integration -- --suite soak [--minutes N] [--seed N] [--sessions mock,py,jl,native,nb,ijulia] [--rows N]
-//                                             the soak test. Keep the window visible. The test takes the focus
-//                                             one time, for the access dialog of Jupyter.
-// The script uses a new temporary --user-data-dir and --extensions-dir, thus it does not change the settings
-// and extensions of the user. The window closes automatically. The results go to bench/results/ (the file
-// name starts with the suite: integration-, grid-, open-py-, and so on). The Python checks use
-// .venvs/py314-new (or bench/.venv, or VARPANE_INT_PYTHON).
+//                                             the soak test. Keep the window visible. The test takes the focus once,
+//                                             for the access dialog of Jupyter.
+// The script uses a new temporary --user-data-dir and --extensions-dir, so it does not change the settings and
+// extensions of the user. The window closes automatically. The results go to bench/results/ (the file name starts with
+// the suite: integration-, grid-, open-py-, and so on). The Python checks use .venvs/py314-new (or bench/.venv, or
+// VARPANE_INT_PYTHON).
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -59,7 +59,8 @@ const python = process.env.VARPANE_INT_PYTHON
   ?? [path.join(repo, '.venvs', 'py314-new'), path.join(repo, 'bench', '.venv')].map((v) => path.join(v, ...exe)).find((p) => fs.existsSync(p));
 if (!python) console.warn('no Python venv found for the Python checks: run node scripts/py-venvs.mjs');
 
-// VARPANE_INT_CODE: the command line of a different VS Code (for the oldest supported version: .cache/vscode-1.95/VSCode-1.95.3/bin/code.cmd).
+// VARPANE_INT_CODE: the command line of another VS Code (for the oldest supported version:
+// .cache/vscode-1.95/VSCode-1.95.3/bin/code.cmd).
 const codeCmd = process.env.VARPANE_INT_CODE ? `"${process.env.VARPANE_INT_CODE}"` : 'code';
 // --vsix <file>: install the extension from a package (scripts/package.mjs --test) into the temporary profile,
 // instead of a run from this folder. The installed package must pass npm run integration.
@@ -176,10 +177,10 @@ if (suite === 'nb' || suite === 'soak') {
   process.exit(res.ok ? 0 : 1);
 }
 console.log(suite === 'grid'
-  ? 'starting VS Code for the grid benchmark; keep its window visible (requestAnimationFrame stops when it is covered)...'
-  : 'starting VS Code; the window closes itself when the check finishes...');
+  ? 'starting VS Code for the grid benchmark. Keep its window visible (requestAnimationFrame stops when it is covered)...'
+  : 'starting VS Code. The window closes when the check finishes...');
 const t = Date.now();
-// On Windows, `code` is a .cmd script, thus it needs a shell. Give it one command line with quotes.
+// On Windows, `code` is a .cmd script, so it needs a shell. Give it one command line with quotes.
 const r = spawnSync([codeCmd, ...args.map((a) => (a.startsWith('--') ? a : `"${a}"`))].join(' '), {
   env: {
     ...process.env, VARPANE_INTEGRATION_OUT: out, VARPANE_INTEGRATION_CLOSE: '1',
@@ -256,8 +257,8 @@ for (const c of res.checks) console.log(`${c.ok ? 'PASS' : 'FAIL'} ${c.name}${c.
 const rt = res.rtt?.roundTripMs;
 if (rt) console.log(`extension-host round trip, 100 × 30: p50 ${rt.p50} ms, p95 ${rt.p95} ms, p99 ${rt.p99} ms over ${rt.n} pages`);
 console.log(`activation ${res.activationMs} ms; VS Code ${res.vscode}, Electron Node ${res.electronNode}`);
-// The results of the check suite go to integration-<date>.json. A run of a different VS Code
-// (VARPANE_INT_CODE) adds its version to the name, thus it does not replace the file of the main run.
+// The results of the check suite go to integration-<date>.json. A run of another VS Code (VARPANE_INT_CODE) adds its
+// version to the name, so it does not replace the file of the main run.
 const kind = suite === 'jlcheck' || suite === 'sortmock' || suite === 'settings' ? suite : `integration${vsix ? '-vsix' : ''}${process.env.VARPANE_INT_CODE ? `-vscode${res.vscode}` : ''}`;
 const keep = path.join(results, `${kind}-${res.startedAt.slice(0, 10)}.json`);
 fs.writeFileSync(keep, JSON.stringify(res, null, 1) + '\n');

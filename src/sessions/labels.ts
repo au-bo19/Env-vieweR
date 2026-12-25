@@ -5,7 +5,7 @@
  * | Session            | Label                                                              |
  * | Notebook kernel    | "<file name> · <agent label>": "analysis.ipynb · Python 3.12"      |
  * | Interactive Window | "Interactive · <file name of its newest cell>", else "Interactive <n>" |
- * | REPLs              | the label of the agent, without change: "Python 3.14", "Julia REPL" |
+ * | REPLs              | the agent's label, without change: "Python 3.14", "Julia REPL" |
  *
  * The registry adds " 2", " 3" to labels that are the same.
  */
@@ -38,8 +38,8 @@ export function isInteractiveLink(linkId: string | undefined): boolean {
 }
 
 /**
- * The label for a session. `linkId` is the current link of the session (it follows a notebook that gets a
- * new name). `interactiveSource` is the source file of the newest cell of the Interactive Window, when it is known.
+ * The label for a session. `linkId` is the session's current link (it follows a notebook that gets a new name).
+ * `interactiveSource` is the source file of the newest cell of the Interactive Window, when it is known.
  */
 export function sessionLabel(hello: Hello, linkId: string | undefined, interactiveSource?: string): string {
   const agent = hello.label || `${hello.language} ${hello.kind}`;

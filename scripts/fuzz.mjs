@@ -26,7 +26,7 @@ const h = await import('../test/support/harness.ts');
 
 const work = path.join(repo, '.cache', 'fuzz');
 const out = { startedAt: new Date().toISOString(), machine: `${os.cpus().length} CPUs, ${Math.round(os.totalmem() / 2 ** 30)} GB`, node: process.version, minutesPerTarget: minutes, targets: {} };
-// The name contains the target and the minutes, thus a short run does not overwrite a long run of the same day.
+// The name contains the target and the minutes, so a short run does not overwrite a long run of the same day.
 const resultFile = path.join(repo, 'bench', 'results', `fuzz-${out.startedAt.slice(0, 10)}-${target}-${minutes}min.json`);
 fs.mkdirSync(path.dirname(resultFile), { recursive: true });
 const save = () => fs.writeFileSync(resultFile, JSON.stringify(out, null, 1) + '\n');
@@ -48,7 +48,7 @@ async function until(name, step) {
     t.ms = Date.now() - t0;
     save();
     console.log(`${name}: seed ${s}, ${t.inputs} inputs, ${t.findings.length} findings, ${Math.round(t.ms / 1000)} s`);
-    if (t.findings.length > 200) break; // sufficient to examine
+    if (t.findings.length > 200) break; // enough to check
   }
 }
 

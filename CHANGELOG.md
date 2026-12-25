@@ -5,8 +5,8 @@
 ### Added
 
 - **Previews of polars `LazyFrame` objects.** Double-click a `LazyFrame` in the Variables pane, or click its eye icon, to run the query for its first 1,000 rows. A colored banner shows that the rows are only a preview. To see all rows, collect the query into a variable and open that variable.
-- The preview tells how many rows the full result has, and approximately how much memory it uses when you collect it. If only the full query can tell this, a button counts the rows.
-- **Previews of DuckDB relations** (`duckdb.sql(...)`), with DuckDB 2. If you run a command during a preview, Env vieweR stops its query first, so that your command gets the connection. DuckDB 1 relations have no preview, because a preview there can cut an unfinished result of your session. If you open one, the tab tells you this.
+- The preview shows how many rows the full result has and estimates how much memory it uses when you collect it. If only the full query can tell this, a button counts the rows.
+- **Previews of DuckDB relations** (`duckdb.sql(...)`), with DuckDB 2. If you run a command during a preview, Env vieweR stops its query first, so that your command gets the connection. DuckDB 1 relations have no preview, because it could cut an unfinished result of your session. If you open one, the tab tells you this.
 
 ### Corrected
 
@@ -16,10 +16,10 @@
 
 ### Changed
 
-- `envViewer.nativeRepl.injectProcessEnv` now applies only from your user settings, also in remote windows, and has the same value in all VS Code profiles. A project can no longer change it. If you turned it off in the workspace settings, in the remote settings or in a profile other than the default profile, turn it off again in your user settings.
-- The `envViewer.*` settings had no effect, and the defaults always applied. If you changed a setting before, your value now applies.
+- `envViewer.nativeRepl.injectProcessEnv` now applies only from your user settings, also in remote windows, and has the same value in all VS Code profiles. A project can no longer change it. If you turned it off anywhere else (workspace settings, remote settings or another profile), turn it off again in your user settings.
+- The `envViewer.*` settings had no effect before, and the defaults always applied. If you changed a setting, your value now applies.
 - numpy arrays of dates in days, weeks, months or years show as dates without a time.
-- A regular expression that can need too much time is refused in a Python session without pyarrow and polars. With one of these libraries, categorical columns use the same regular expressions as string columns (no lookahead, no backreferences).
+- In a Python session without pyarrow and polars, Env vieweR refuses a regular expression that could take too long. With one of these libraries, categorical columns use the same regular expressions as string columns (no lookahead, no backreferences).
 
 ### Corrected: sessions and the Variables pane
 
@@ -37,9 +37,9 @@
 
 - If you sorted a large table again before the first sort ended, the grid could stay empty until the next sort or filter.
 - **Cancel**, a failed sort or filter, and **Sort anyway** no longer leave the header or the filter boxes different from the rows.
-- A search for a number or a date did not find all rows if you typed the text gradually.
-- After a filter for the value `0`, a filter for `false` (or the opposite) could show incorrect rows.
-- A filter or search after an in-place change (`df["n"] = ...`) examines all rows of the current data, and a sort uses the new values. A sort also applies the active filter and search again, if you ran code after them. To apply the same filter again, press **Enter** in its box.
+- A search for a number or a date did not find all rows if you typed the text step by step.
+- After a filter for the value `0`, a filter for `false` (or the opposite) could show wrong rows.
+- After an in-place change (`df["n"] = ...`), a filter or search checks all rows of the current data, and a sort uses the new values. A sort also applies the active filter and search again if you ran code after them. To apply the same filter again, press **Enter** in its box.
 - Range filters keep their exact bounds after **Reopen**, refuse impossible dates and times (2024-02-31, 25:99), and select the correct rows around clock changes.
 - Python: a range filter without bounds kept NaN rows. An infinite bound on an integer column failed. Bounds on float32 columns were rounded.
 - Julia: a number outside the range of an integer column (for example a maximum of -1 on an unsigned column) no longer finds the smallest or largest values. A search for a date finds the rows of a day whose midnight a clock change skips or repeats.
@@ -51,10 +51,10 @@
 ### Corrected: tables and memory
 
 - Copy and the full text of a cell give all digits of decimal numbers, not the 7 digits that the grid shows.
-- A table that you opened from a dict, list, vector, tuple or object shows "Data changed" when it is replaced, and its tab no longer keeps the old table in memory (an immutable Julia table stays until you close or reopen the tab).
+- If you replace a table that you opened from a dict, list, vector, tuple or object, its tab shows "Data changed". The tab no longer keeps the old table in memory. (An immutable Julia table stays until you close or reopen the tab.)
 - A tab that you closed while the session ran code kept its memory until the session ended.
 - A running sort or filter continues when you hide and show its tab.
-- The memory check now includes all copies that a sort or filter makes: Arrow columns in chunks (for example from parquet files) in Python, and all sort columns in Julia. String columns above 2 GB now sort. Low memory no longer prevents clearing a filter.
+- The memory check now includes all copies that a sort or filter makes: Arrow columns in chunks (for example from parquet files) in Python, and all sort columns in Julia. String columns above 2 GB now sort. You can now clear a filter even when memory is low.
 - Python: wrong dates or a page error for numpy dates and durations in units other than s, ms, us and ns.
 - Python: missing values in number and boolean levels of a pandas MultiIndex show as NA, and large integers stay exact.
 - Python: a table with an Arrow `string_view` column gave an error after a sort.
@@ -65,12 +65,12 @@
 
 ## 0.1.0 (preview), 2026-12-17
 
-This is the first release. It is tested on Windows 11. Linux and macOS are not tested.
+This is the first release. It is tested on Windows 11, but not on Linux or macOS.
 
 ### The Variables pane
 
 - Shows the variables of your Python and Julia sessions, with their types, sizes and short values. The pane updates after each command.
-- Operates with Python terminal REPLs (`python`, `ipython`), the Native REPL of the Python extension, Jupyter notebooks, the Interactive Window, the Julia REPL and IJulia notebooks.
+- Works with Python terminal REPLs (`python`, `ipython`), the Native REPL of the Python extension, Jupyter notebooks, the Interactive Window, the Julia REPL and IJulia notebooks.
 - **Follow mode** shows the session that ran code last. The **pin** keeps one session in view.
 - **Search** finds a name in all sessions.
 - Expands lists, dicts, tuples, structs and named tuples, 100 child items at a time.
@@ -84,15 +84,15 @@ This is the first release. It is tested on Windows 11. Linux and macOS are not t
 - **Search** all columns (Ctrl+F), go to a row (Ctrl+G), see the full text of a cell, and copy up to 100,000 cells.
 - **Cancel** stops a long sort or filter. If the estimated time of a sort is more than 30 seconds, the viewer asks you first.
 - Sorts and filters run in the background. They do not delay a command that you type.
-- A sort examines the memory that it needs before it starts. If there is not sufficient memory, the viewer tells you, and your session does not change.
-- When a variable gets a new value, the tab shows **Reopen**. If it is fast to apply the sort and filter of a view again, the view does this automatically. If not, the view shows **Reapply**.
-- Each error shows as a sentence. When the cause is in the agent, the message has a **Show Agent Logs** link.
+- A sort checks the memory that it needs before it starts. If there is not enough memory, the viewer tells you and your session stays as it is.
+- When a variable gets a new value, the tab shows **Reopen**. A sorted or filtered view applies its sort and filter again automatically if that is fast. If not, it shows **Reapply**.
+- Each error shows as a sentence. If the cause is in the agent, the message has a **Show Agent Logs** link.
 
 ### Julia
 
 - **Enable for Julia** adds one marked line to your `startup.jl` file. **Disable for Julia** removes the line.
 - Env vieweR precompiles the agent in the background, into its own folder, not into your `~/.julia` folder. It removes old copies.
-- After you open a table, Env vieweR prepares the sort code while your session is idle. Thus the first sort is fast. This preparation does not delay your commands.
+- After you open a table, Env vieweR prepares the sort code while your session is idle, so the first sort is fast. This does not delay your commands.
 
 ### Settings
 
@@ -104,12 +104,12 @@ This is the first release. It is tested on Windows 11. Linux and macOS are not t
 
 - VS Code 1.95 or newer.
 - Python 3.9 or newer. Julia 1.10 or newer.
-- Notebooks need the Jupyter extension. IJulia must be installed in the environment of the kernel.
+- Notebooks need the Jupyter extension. For Julia notebooks, the kernel's environment needs IJulia.
 
 ### Known limits
 
-- Remote Jupyter servers are not supported. Remote-SSH, WSL and Dev Containers are not tested.
+- Env vieweR does not support remote Jupyter servers. Remote-SSH, WSL and Dev Containers are not tested.
 - An open table does not show changes in place (`df.iloc[0, 1] = 5`) until you open the table again.
-- Env vieweR converts Python `object` string columns the first time that you sort them. On large tables, this takes some seconds.
-- The pane does not show Julia variables in modules other than `Main`.
+- Env vieweR converts Python `object` string columns the first time that you sort them. On large tables, this takes a few seconds.
+- For Julia, the pane only shows variables in `Main`, not in other modules.
 - Arrays with three or more dimensions do not open in the table viewer.

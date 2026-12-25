@@ -1,8 +1,8 @@
 /**
- * Integration checks with real notebooks (npm run integration -- --suite nb). test/integration/run.mjs
- * copies the installed Jupyter, Jupyter Renderers, Python and Python Environments extensions into the
- * temporary profile and writes the workspace (VARPANE_NB_WS). When the bridge writes a marker file
- * (VARPANE_NB_MARKER), run.mjs pushes Enter on the Jupyter access dialog.
+ * Integration checks with real notebooks (npm run integration -- --suite nb). test/integration/run.mjs copies the
+ * installed Jupyter, Jupyter Renderers, Python and Python Environments extensions into the temporary profile and writes
+ * the workspace (VARPANE_NB_WS). When the bridge writes a marker file (VARPANE_NB_MARKER), run.mjs presses Enter on the
+ * Jupyter access dialog.
  *
  * Sessions:
  * - Python notebooks A and B, through the Jupyter extension, with the kernel from .venvs/py314-kernel
@@ -10,8 +10,8 @@
  * - the Interactive Window, through the command of Shift+Enter (jupyter.execSelectionInteractive) from scratch.py.
  * - a Julia REPL in a terminal, through the startup line.
  * - a Python terminal REPL, through the shim.
- * - an IJulia kernel that test/support/kernel_client.py operates directly, with the snippet of the bridge and
- *   the link ID of an open .ipynb (VS Code cannot select a Julia kernel without user input).
+ * - an IJulia kernel that test/support/kernel_client.py drives directly, with the snippet of the bridge and the link ID
+ *   of an open .ipynb. VS Code cannot select a Julia kernel without user input.
  */
 import * as vscode from 'vscode';
 import { spawn, type ChildProcess } from 'node:child_process';
@@ -47,7 +47,7 @@ const r1 = (x: number) => Math.round(x * 10) / 10;
 
 interface Exec { uri: string; index: number; order: number | undefined; success: boolean | undefined; at: number }
 
-/** The IJulia kernel, operated through the JSON lines of kernel_client.py. */
+/** The IJulia kernel, driven through the JSON lines of kernel_client.py. */
 class IJuliaDriver {
   readonly proc: ChildProcess;
   private waiters: ((o: Record<string, unknown>) => void)[] = [];

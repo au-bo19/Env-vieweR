@@ -29,6 +29,6 @@ describe('preview texts', () => {
     assert.equal(previewSizeText({ state: 'partial', nrows: 5000 }).text, 'Estimated size when collected: at least 5,000 rows');
     assert.deepEqual(previewSizeText({ state: 'unknown' }), { text: 'Estimated size when collected: unknown', button: 'Run query to estimate', note: COUNT_NOTE });
     assert.deepEqual(previewSizeText({ state: 'failed', code: 'QUERY_FAILED', message: 'The query failed: KeyError.' }), { text: 'The query failed: KeyError.', button: 'Try again', note: COUNT_NOTE, error: true });
-    assert.equal(previewSizeText({ state: 'failed', code: 'BUSY', message: '' }).text, 'The session is busy; try again when it finishes.');
+    assert.equal(previewSizeText({ state: 'failed', code: 'BUSY', message: '' }).text, 'The session is busy. Try again when it finishes.');
   });
 });

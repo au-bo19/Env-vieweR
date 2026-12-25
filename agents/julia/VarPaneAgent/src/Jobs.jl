@@ -1,18 +1,17 @@
 # Jobs: sorts, filters and profiles that run outside the REPL thread.
 #
-# - The driver task of a job runs on a :default thread (Threads.@spawn :default) and spreads chunks over the
-#   :default threads with `jmap`. Jobs read only snapshots (Engine.jl), never the vectors of the user.
-# - `check(job)` runs between chunks (64k rows, approximately 50 ms of work at most): it throws Cancelled after
-#   a cancel, and it sends progress every 250 ms. While user code runs (after a busy event), it waits for the
-#   idle event with sleep (so that the thread is free), not with a busy loop. A job that stops for 10 minutes
-#   is cancelled.
+# - The driver task of a job runs on a :default thread (Threads.@spawn :default) and spreads chunks over the :default
+#   threads with `jmap`. Jobs read only snapshots (Engine.jl), never the user's vectors.
+# - `check(job)` runs between chunks (64k rows, about 50 ms of work at most): it throws Cancelled after a cancel, and it
+#   sends progress every 250 ms. While user code runs (after a busy event), it waits for the idle event with sleep (so
+#   that the thread is free), not with a busy loop. A job that stops for 10 minutes is cancelled.
 # - GC.safepoint() after each chunk: a long loop without one would stop the REPL thread at the next collection.
-# - Without a :default thread other than the thread of the REPL (Julia 1.10 with -t 1), jobs run cooperatively
-#   on the REPL thread: `check` yields every 20 ms, and the job stops at each busy event.
+# - Without a :default thread other than the REPL thread (Julia 1.10 with -t 1), jobs run cooperatively on the REPL
+#   thread: `check` yields every 20 ms, and the job stops at each busy event.
 #
-# Rules for the code here and in Engine.jl: never give a new binding to a variable that a closure captures
-# (free buffers with resize!(v, 0); sizehint!(v, 0)), use `local` for the names that a closure shares with its
-# function, give `scratch =` to sortperm!, and count the results before the allocation.
+# Rules for the code here and in Engine.jl: never rebind a variable that a closure captures (free buffers with
+# resize!(v, 0); sizehint!(v, 0)). Use `local` for the names that a closure shares with its function. Give `scratch =`
+# to sortperm!. Count the results before you allocate.
 
 struct Cancelled <: Exception
     reason::String
@@ -22,7 +21,7 @@ mutable struct Job
     kind::Symbol
     cancelled::Threads.Atomic{Bool}
     reason::String
-    busy::Any                       # () -> Bool: the busy flag of the session
+    busy::Any                       # () -> Bool: the session's busy flag
     send_progress::Any              # (done, total, phase) -> nothing, or nothing
     progress::Tuple{Int,Int,String}
     plock::ReentrantLock
@@ -50,13 +49,13 @@ Job(kind::Symbol; busy=() -> false, send_progress=nothing, coop::Bool=job_thread
         time(), coop, Threads.Atomic{Bool}(false), Any[], nothing, 0, 0, Any[])
 
 """
-The task of a job runs on the thread of the REPL. This is possible only when that thread is in the :default
-pool (Julia 1.10 and 1.11 with `-t N`): the scheduler can then run any :default task there. Such a job yields
-every COOP_SLICE_S, as a cooperative job does, so that a typed command waits one chunk at most.
+The task of a job runs on the REPL thread. This is possible only when that thread is in the :default pool (Julia 1.10
+and 1.11 with `-t N`): the scheduler can then run any :default task there. Such a job yields every COOP_SLICE_S, as a
+cooperative job does, so that a typed command waits one chunk at most.
 """
 on_repl_thread() = Threads.threadid() == 1 && Threads.threadpool() === :default
 
-"""The threads that a job can use, other than the thread of the REPL."""
+"""The threads that a job can use, other than the REPL thread."""
 job_threads_free() = Threads.nthreads(:default) - (Threads.threadpool() === :default ? 1 : 0)
 
 cancel!(j::Job, reason::AbstractString="Cancelled.") = (j.reason = String(reason); j.cancelled[] = true; nothing)
@@ -187,10 +186,10 @@ Collects the garbage of a job after it ends: `COLLECT_AFTER_JOB[](full)`. Agent.
 which collects on the REPL thread while the session is idle. Without an agent (tests), it does nothing, and
 Julia collects when it needs to.
 
-Never call GC.gc on the thread of a job. A fuzz test crashed Julia 1.13.3 on Windows
-(EXCEPTION_ACCESS_VIOLATION, no message) within approximately 1,500 quick sorts, sent two at a time, while the
-:default task of each job ran GC.gc(false) itself. Without that call, 24,000 sorts ran without a crash. With
-the collector off, there was also no crash.
+Never call GC.gc on the thread of a job. A fuzz test crashed Julia 1.13.3 on Windows (EXCEPTION_ACCESS_VIOLATION, no
+message) within about 1,500 quick sorts, sent two at a time. In that version, the :default task of each job ran
+GC.gc(false) itself. Without that call, 24,000 sorts ran without a crash. With the collector off, there was also no
+crash.
 """
 const COLLECT_AFTER_JOB = Ref{Any}(full -> nothing)
 

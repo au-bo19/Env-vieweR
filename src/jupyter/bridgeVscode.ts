@@ -1,8 +1,8 @@
 /**
- * The VS Code part of the Jupyter bridge: it gives completed cells, open notebooks, new names and the API of
- * the Jupyter extension to JupyterBridge (src/jupyter/bridge.ts). For editor links and labels, it also records
- * where the code of a `.py` file ran: Interactive Window cells give their source file
- * (`metadata.interactive.uristring`), and Native REPL cells run while the file is the active editor.
+ * The VS Code part of the Jupyter bridge. It gives JupyterBridge (src/jupyter/bridge.ts) the completed cells, the open
+ * notebooks, the new names and the API of the Jupyter extension. For editor links and labels, it also records where the
+ * code of a `.py` file ran: Interactive Window cells give their source file (`metadata.interactive.uristring`), and
+ * Native REPL cells run while the file is the active editor.
  */
 import * as vscode from 'vscode';
 import type { Logger } from '../log.ts';
@@ -33,7 +33,7 @@ export interface BridgeVscodeOptions {
   /** The nb suite: a marker file when an injection waits (the access prompt). */
   onSlowInject?(linkId: string, ms: number): void;
   onRestarting?(linkId: string, at: number): void;
-  /** Before an injection into a Julia kernel: precompiles the agent when it is necessary. */
+  /** Before an injection into a Julia kernel: precompiles the agent when it is needed. */
   prepareJulia?(): Promise<unknown>;
   /** The newest source file of an Interactive Window changed: its session can need a new label. */
   onInteractiveSource?(linkId: string): void;

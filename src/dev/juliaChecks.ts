@@ -7,9 +7,9 @@
  * - plain REPL: a terminal that runs `julia -i`. Its first depot is a scratch depot with
  *   config/startup.jl, which contains the Env vieweR line (src/julia/startupFile.ts writes it, as Enable does).
  *   First, the agent is precompiled into the Env vieweR depot of this window, as the background precompilation does.
- * - VSCodeServer: scripts/terminalserver/terminalserver.jl of the installed Julia extension, started in the
- *   same way as the Julia extension starts it, but with a JSON-RPC pipe of this module instead of the pipe of
- *   the extension. Its `repl/runcode` request is Shift+Enter. The real Julia extension is a check by hand.
+ * - VSCodeServer: scripts/terminalserver/terminalserver.jl of the installed Julia extension, started the way the Julia
+ *   extension starts it, but with a JSON-RPC pipe of this module instead of the extension's pipe. Its `repl/runcode`
+ *   request is Shift+Enter. The real Julia extension needs a manual check.
  */
 import * as vscode from 'vscode';
 import crypto from 'node:crypto';
@@ -174,8 +174,8 @@ export async function runJuliaChecks(api: VarPaneApi, res: Record<string, unknow
         },
       },
     }, sortRes, check);
-    // view_stale: the name now holds a different frame. Julia frees the old frame only at the next GC. Thus the
-    // first note is "Data changed" (or "Variable removed" after the collection). Reopen shows the new frame.
+    // view_stale: the name now holds a different frame. Julia frees the old frame only at the next GC. So the first
+    // note is "Data changed" (or "Variable removed" after the collection). Reopen shows the new frame.
     const auto0 = t.panel.relay.stats.autoReapplies;
     term.sendText('df = df[1:1000, :]; GC.gc()');
     const st = await waitForSnapshot(t.panel, (x) => x.stale === 'data_changed' || x.stale === 'removed', 20000);

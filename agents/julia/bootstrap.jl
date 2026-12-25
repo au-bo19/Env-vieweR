@@ -3,10 +3,10 @@
 #
 #   haskey(ENV, "VARPANE_IPC") && isinteractive() && try; include(joinpath(ENV["VARPANE_AGENT_DIR"], "julia", "bootstrap.jl")); catch; end
 #
-# All code runs in one `let`, and the shared load code (load.jl) is included into a temporary module, so
-# that nothing goes into Main. The file loads the agent only when the depot of Env vieweR (VARPANE_JULIA_DEPOT)
-# already contains a precompiled copy. It restores LOAD_PATH and DEPOT_PATH, and it starts the REPL agent.
-# It prints nothing, whatever occurs.
+# All code runs in one `let`, and the shared load code (load.jl) is included into a temporary module, so that nothing
+# goes into Main. The file loads the agent only when the depot of Env vieweR (VARPANE_JULIA_DEPOT) already contains a
+# precompiled copy. It restores LOAD_PATH and DEPOT_PATH, and it starts the REPL agent. It prints nothing, whatever
+# happens.
 #
 # In an IJulia kernel (Julia started with `-i -e "import IJulia; IJulia.run_kernel()"`), startup.jl also runs,
 # before IJulia loads. The line then stays dormant: the snippet of the Jupyter bridge starts the kernel

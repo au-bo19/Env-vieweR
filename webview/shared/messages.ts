@@ -1,10 +1,10 @@
 /**
- * The message contract between the extension (src/views/) and the table viewer webview (webview/grid/).
- * Types only, and some constants. No DOM, Node or VS Code imports, so that the two sides can import this file.
+ * The message contract between the extension (src/views/) and the table viewer webview (webview/grid/). Types only, and
+ * some constants. No DOM, Node or VS Code imports, so that both sides can import this file.
  *
- * Each message carries `epoch`: a random number that the webview selects each time its document loads.
- * The extension adds the epoch of the latest `ready` to its replies, and each side discards messages of a
- * different epoch. Thus a reloaded webview never gets replies to requests that it did not send.
+ * Each message carries `epoch`: a random number that the webview selects each time its document loads. The extension
+ * adds the epoch of the latest `ready` to its replies, and each side discards messages of a different epoch. So a
+ * reloaded webview never gets replies to requests that it did not send.
  */
 import type { ColumnInfo, ErrorCode, ErrorDetail, Filter, LevelsProfile, PageHeader, PreviewInfo, RangeProfile, SortKey, ViewChangeResult } from '../../protocol/types.ts';
 
@@ -19,7 +19,7 @@ export const MAX_COPY_CELLS = 100_000;
 // Webview → extension
 // ---------------------------------------------------------------------------------------------
 
-/** The document of the webview loaded (the first load, after it was hidden, or after a reload). */
+/** The webview's document loaded (the first load, after it was hidden, or after a reload). */
 export interface ReadyMsg { kind: 'ready'; epoch: number }
 
 export interface GetPageMsg {
@@ -41,7 +41,7 @@ export interface CopyMsg { kind: 'copy'; epoch: number; text: string }
 
 export interface LogMsg { kind: 'log'; epoch: number; level: 'debug' | 'info' | 'warn' | 'error'; text: string }
 
-/** For benchmarks only: asks the extension to operate the agent (for example `run 2000`). */
+/** For benchmarks only: asks the extension to drive the agent (for example `run 2000`). */
 export interface BenchControlMsg { kind: 'benchControl'; epoch: number; command: string }
 
 export interface BenchResultMsg { kind: 'benchResult'; epoch: number; result: unknown }
@@ -63,7 +63,7 @@ export interface SetFilterMsg { kind: 'setFilter'; epoch: number; req: number; f
 /** A column profile for a filter widget (column_profile). The reply is profile or profileError. */
 export interface GetProfileMsg { kind: 'getProfile'; epoch: number; req: number; col: number; profile: 'range' | 'levels' }
 
-/** "Data changed — Reapply": open the view again and apply the sort and filter again. */
+/** "Data changed: Reapply": open the view again, then apply the sort and filter again. */
 export interface ReapplyMsg { kind: 'reapply'; epoch: number }
 
 /** "Show Agent Logs", which the grid offers with an error sentence that points to the logs (errorText.ts). */
@@ -92,7 +92,7 @@ export interface InitMsg {
   nrows: number;
   columns: ColumnInfo[];
   session: GridSessionState;
-  /** The optional functions of the agent (hello.capabilities): "filter.regex" shows the regex mode. */
+  /** The agent's optional functions (hello.capabilities): "filter.regex" shows the regex mode. */
   capabilities: string[];
   /** The sort and filter of the agent view (after a hide and show, a Reopen or a re-apply). */
   applied: AppliedView;
@@ -103,7 +103,7 @@ export interface InitMsg {
 /** The size of the full result of a preview (estimate_collect), after init and at each change. */
 export interface PreviewSizeMsg { kind: 'previewSize'; epoch: number; size: PreviewSize }
 export type PreviewSize =
-  /** `full`: the count that the user asked for. `nrows`: the rows until now. */
+  /** `full`: the count that the user asked for. `nrows`: the rows so far. */
   | { state: 'running'; full: boolean; nrows?: number }
   /** An exact row count, with an estimate of the bytes. */
   | { state: 'done'; nrows: number; bytes?: number }
@@ -147,8 +147,8 @@ export interface SessionMsg { kind: 'session'; epoch: number; state: GridSession
 
 /**
  * The agent sent view_stale: the status bar shows "Data changed · Reopen" (or "Variable removed").
- * - data_changed: the name or the entry of a container now holds a different object. Pages come from the old
- *   object while it is alive, then they fail with STALE.
+ * - data_changed: the name or the entry of a container now holds another object. Pages come from the old object while
+ *   it is alive, then they fail with STALE.
  * - shape_changed: the same object, with new rows or columns. Pages fail with STALE.
  * - removed: the object is gone. Pages fail with STALE.
  * - restarted: the session restarted (a kernel restart: the same notebook, a new process). The
@@ -159,8 +159,8 @@ export interface StaleMsg {
   epoch: number;
   reason: StaleReason;
   /**
-   * The view was sorted or filtered, and the re-apply took too much time to do it without a question
-   * (or it failed): the status bar shows "Data changed — Reapply" instead of "Data changed · Reopen".
+   * The view was sorted or filtered, and the re-apply took too long to run without a question (or it failed). The
+   * status bar then shows "Data changed: Reapply" instead of "Data changed · Reopen".
    */
   reapply?: boolean;
 }
@@ -181,10 +181,12 @@ export type GridAction =
   | { kind: 'search'; text: string }
   | {
     kind: 'filter'; col: number; text?: string; mode?: 'contains' | 'starts_with' | 'equals' | 'regex'; min?: string; max?: string;
-    /** For the soak test: the checked values of a levels widget, the missing-values menu, or clear the widget of the column. */
+    /**
+     * For the soak test: the checked values of a levels widget, the missing-values menu, or clear the column's widget.
+     */
     values?: (string | number | boolean | null)[]; missing?: 'hide' | 'only'; clear?: boolean;
   }
-  /** Enter in the first box of the filter widget of the column (the filter row must be open). */
+  /** Enter in the first box of the column's filter widget (the filter row must be open). */
   | { kind: 'filterEnter'; col: number }
   | { kind: 'toggleFilters' }
   | { kind: 'cancelJob' }
@@ -205,8 +207,8 @@ export interface ViewChangedMsg { kind: 'viewChanged'; epoch: number; req: numbe
 export interface ViewErrorMsg { kind: 'viewError'; epoch: number; req: number; code: ErrorCode; message: string; detail?: ErrorDetail }
 
 /**
- * The progress of a running setSort or setFilter (the progress events of the agent). Phase "first_screen": the
- * grid can get the first rows of the new order now. `req` is REAPPLY_REQ for the re-apply of the relay.
+ * The progress of a running setSort or setFilter (the agent's progress events). Phase "first_screen": the grid can get
+ * the first rows of the new order now. `req` is REAPPLY_REQ for the relay's re-apply.
  */
 export interface ProgressMsg { kind: 'progress'; epoch: number; req: number; done: number; total: number; phase?: string }
 
@@ -214,7 +216,7 @@ export interface ProfileMsg { kind: 'profile'; epoch: number; req: number; resul
 
 export interface ProfileErrorMsg { kind: 'profileError'; epoch: number; req: number; code: ErrorCode; message: string }
 
-/** The `req` of the progress messages for the re-apply of the relay (ReapplyMsg). */
+/** The `req` of the progress messages for the relay's re-apply (ReapplyMsg). */
 export const REAPPLY_REQ = -1;
 
 export type ToWebview =

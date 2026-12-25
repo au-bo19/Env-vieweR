@@ -78,7 +78,7 @@ export interface SpawnedAgent {
   control(line: string): void;
   /** Resolves with the next JSON line on stdout whose `event` matches. */
   waitFor(event: string, timeoutMs?: number): Promise<Record<string, unknown>>;
-  /** All JSON lines on stdout until now. */
+  /** All JSON lines on stdout so far. */
   lines: Record<string, unknown>[];
   /** All other lines that the process wrote, on stdout and stderr (what a user would see in the REPL). */
   output: string[];
@@ -209,7 +209,7 @@ export const JL_SCRATCH = path.join(REPO, '.cache', 'julia-test');
 export const JL_FIXTURE = path.join(REPO, 'agents', 'julia', 'VarPaneAgent', 'test', 'support', 'Fixture.jl');
 /** A real console: Windows (console.py), or a pseudo-terminal on Linux and macOS (pty.py). */
 const CONSOLE_DRIVER = path.join(REPO, 'test', 'support', process.platform === 'win32' ? 'console.py' : 'pty.py');
-/** True when spawnConsole operates here. */
+/** True when spawnConsole works here. */
 export const CONSOLE_OK = process.platform === 'win32' || process.platform === 'linux' || process.platform === 'darwin';
 
 let juliaProbe: JuliaInfo | undefined | null = null;
@@ -219,7 +219,7 @@ export function findTestJulia(): JuliaInfo | undefined {
   return juliaProbe;
 }
 
-/** Precompiles the agent into the scratch Env vieweR depot (one time for each agent version). Returns the depot. */
+/** Precompiles the agent into the scratch Env vieweR depot (once for each agent version). Returns the depot. */
 export async function ensureJuliaAgent(j: JuliaInfo): Promise<string> {
   const depot = path.join(JL_SCRATCH, 'varpane-depot');
   const agents = path.join(REPO, 'agents');
@@ -329,8 +329,8 @@ export interface KernelRun {
 }
 
 /**
- * A real Jupyter kernel that test/support/kernel_client.py (`serve`) operates: started without a kernelspec. The
- * code goes as executeCode of the Jupyter extension sends it (api), or as a notebook cell.
+ * A real Jupyter kernel that test/support/kernel_client.py (`serve`) drives: started without a kernelspec. The code
+ * goes as executeCode of the Jupyter extension sends it (api), or as a notebook cell.
  */
 export class KernelDriver {
   readonly proc: ChildProcess;
@@ -414,7 +414,7 @@ export class KernelDriver {
     await this.next('interrupted', 10_000);
   }
 
-  /** All IOPub messages until now, and the output messages that belong to no request of this client. */
+  /** All IOPub messages so far, and the output messages that belong to no request of this client. */
   async iopub(): Promise<{ messages: { parent: string; short: unknown[]; api: boolean | null }[]; orphans: unknown[][] }> {
     this.cmd({ cmd: 'iopub' });
     return (await this.next('iopub', 10_000)) as never;

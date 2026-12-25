@@ -3,10 +3,10 @@
  *
  *   u32 frame_len | u32 header_len | header (UTF-8 JSON object) | payload
  *
- * Little-endian. frame_len counts the bytes after itself (4 + header_len + payload_len).
- * Encoders add ASCII spaces to the header, so that the payload starts at a multiple of 8 from the
- * start of the frame. The decoder copies each frame one time into its own ArrayBuffer. Thus typed
- * arrays can read the payload in place, and the buffer can go to a webview without changes.
+ * Little-endian. frame_len counts the bytes after itself (4 + header_len + payload_len). Encoders add ASCII spaces to
+ * the header, so that the payload starts at a multiple of 8 from the start of the frame. The decoder copies each frame
+ * once into its own ArrayBuffer. So typed arrays can read the payload in place, and the buffer can go to a webview
+ * without changes.
  *
  * This file has no Node or VS Code imports: the extension, the mock agent and the webviews share it.
  */
@@ -106,7 +106,7 @@ export class FrameDecoder {
   /** The frame_len limit. The connection can increase it after the handshake. */
   maxFrameLen: number;
 
-  /** The bytes of the 4-byte length prefix that the decoder has at this time. */
+  /** The bytes of the 4-byte length prefix that the decoder has now. */
   private readonly lenBuf = new Uint8Array(4);
   private lenHave = 0;
   /** The frame that the decoder fills, with its prefix, or null while the decoder reads a prefix. */
@@ -123,15 +123,16 @@ export class FrameDecoder {
     return this.cur === null && this.lenHave === 0;
   }
 
-  /** The error that ended this stream, or null. It is set when push() returned frames that came before an incorrect frame. */
+  /**
+   * The error that ended this stream, or null. It is set when push() returned frames that came before a wrong frame.
+   */
   get error(): FramingError | null {
     return this.failed;
   }
 
   /**
-   * Returns the complete frames in `chunk`. If an incorrect frame follows correct frames in the same
-   * chunk, push() returns the correct frames. The next push() or end() then throws the error, and
-   * `error` gives it immediately.
+   * Returns the complete frames in `chunk`. If a wrong frame follows correct frames in the same chunk, push() returns
+   * the correct frames. The next push() or end() then throws the error, and `error` gives it immediately.
    */
   push(chunk: Uint8Array): Frame[] {
     if (this.failed) throw this.failed;

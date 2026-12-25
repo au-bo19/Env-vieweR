@@ -1,7 +1,7 @@
 /**
- * The model of the filter row. Pure functions, no DOM: the widget of each column, the state of each widget,
- * the parse of the text that the user typed, and the change of all this into protocol filters.
- * This module does not depend on a language: it knows only ColumnInfo.
+ * The model of the filter row. Pure functions, no DOM. It has the widget of each column and the state of each widget.
+ * It also parses the text that the user typed and turns all this into protocol filters. This module does not depend on
+ * a language: it knows only ColumnInfo.
  */
 import type { ColumnInfo, Filter, LevelsProfile, RangeProfile, Scalar, TimeUnit } from '../../../protocol/types.ts';
 import { civilFromDays, daysFromCivil, fmtDate, fmtDatetime, fmtFloat, fmtFloatFull, zoneOffsets } from './format.ts';
@@ -37,8 +37,8 @@ export function widgetKind(info: ColumnInfo, levels?: LevelsProfile | null): Wid
 }
 
 /**
- * The minimum width of a column while the filter row is open, so that its widget is usable: two boxes and a
- * menu button for a range, a box and a menu button for text, a button for levels. In pixels, at the default font.
+ * The minimum width of a column while the filter row is open, so that its widget is usable. A range needs two boxes and
+ * a menu button, text needs a box and a menu button, and levels need one button. In pixels, at the default font.
  */
 export const FILTER_FLOOR: Record<WidgetKind, number> = { range: 176, text: 128, levels: 104, none: 0 };
 
@@ -63,9 +63,9 @@ export class BoundError extends Error {}
 
 /**
  * The instant for a wall time in a zone, both as counts of a unit (`per` in one second). As a minimum: the first
- * instant whose wall time is `wall` or later. As a maximum: the last instant whose wall time is `wall` or earlier.
- * Thus a wall time that the clock skips gives the instant of the change (as a maximum, the last one before it),
- * and for a wall time that occurs two times, the range contains both.
+ * instant whose wall time is `wall` or later. As a maximum: the last instant whose wall time is `wall` or earlier. So a
+ * wall time that the clock skips gives the instant of the change (as a maximum, the last one before it), and for a wall
+ * time that happens twice, the range contains both.
  */
 function instantOf(wall: bigint, per: bigint, tz: string, isMax: boolean): bigint {
   const z = zoneOffsets(tz);
@@ -86,10 +86,11 @@ function instantOf(wall: bigint, per: bigint, tz: string, isMax: boolean): bigin
 }
 
 /**
- * Parses the text of a range box for a column: a number (64-bit integers above 2^53 as decimal strings), a
- * date ("2024-03-01") as its day number, or a datetime ("2024-03-01 14:30") in the zone of the column as an
- * int64 count of its unit (decimal string). A date alone as the maximum of a datetime means the end of that
- * day. For clock changes, refer to instantOf. Returns undefined for an empty box. For other incorrect text, throws BoundError with a short sentence.
+ * Parses the text of a range box for a column. A number stays a number (64-bit integers above 2^53 become decimal
+ * strings). A date ("2024-03-01") becomes its day number. A datetime ("2024-03-01 14:30") in the column's zone becomes
+ * an int64 count of its unit (a decimal string). A date alone as the maximum of a datetime means the end of that day.
+ * For clock changes, see instantOf. Returns undefined for an empty box. For other wrong text, throws BoundError with a
+ * short sentence.
  */
 export function parseBound(info: ColumnInfo, text: string, isMax = false): number | string | undefined {
   const lt = info.logical_type;
@@ -126,7 +127,7 @@ export function parseBound(info: ColumnInfo, text: string, isMax = false): numbe
   return Number.isFinite(x) ? x : x > 0 ? 'Infinity' : '-Infinity'; // "1e999": JSON has no infinite numbers
 }
 
-/** A bound as text in the format of the column, floats rounded as in the cells: the placeholder of a range box. */
+/** A bound as text in the column's format, floats rounded as in the cells: the placeholder of a range box. */
 export function boundText(info: ColumnInfo, v: number | string | null): string {
   if (v === null) return '';
   const lt = info.logical_type;

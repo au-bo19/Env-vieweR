@@ -1,12 +1,12 @@
 /**
- * Gets the children of the expanded nodes, without DOM: what to get, in which order, and when to put it in the
- * tree. Node tests examine it (test/variables/childLoader.test.ts).
+ * Gets the children of the expanded nodes, without DOM: what to get, in which order, and when to put it in the tree.
+ * Node tests cover it (test/variables/childLoader.test.ts).
  *
- * The extension sends a `vars` message after each command, also when no variable changed: the agent compares only
- * the type, summary, shape and size of a variable, so it does not see `obj.n = 2`. Thus each `vars` message makes
- * all expanded nodes stale, and the loader gets the nodes that the tree shows again:
+ * The extension sends a `vars` message after each command, even when no variable changed. The agent compares only the
+ * type, summary, shape and size of a variable, so it does not see `obj.n = 2`. So each `vars` message makes all
+ * expanded nodes stale, and the loader gets the nodes that the tree shows again:
  * - One request at a time (the agent does one at a time too). A click of the user goes before the refresh.
- * - Parents before their children. Thus a node that does not exist any more is not requested.
+ * - Parents before their children. So a node that does not exist any more is not requested.
  * - The new children replace the old ones when all loaded pages are there, so the rows do not flicker.
  * - A `vars` message during a request makes its reply old: the loader discards the reply and starts again.
  * - After BUSY or no reply, the refresh stops until the next `vars` message, which comes when the command ends.
@@ -21,7 +21,7 @@ import type { VarTree } from './rows.ts';
 export const CHILDREN_TIMEOUT_MS = 10_000;
 
 export interface ChildLoaderDeps {
-  /** The tree on the screen (a different session has a different tree). */
+  /** The tree on the screen (another session has a different tree). */
   tree(): VarTree;
   /** False while the pane does not show the tree (no session, or search results). */
   shown(): boolean;
@@ -35,7 +35,7 @@ export interface ChildLoaderDeps {
 interface Job {
   req: number;
   key: string;
-  /** The children until now. They go into the tree when all pages are there. */
+  /** The children so far. They go into the tree when all pages are there. */
   items: VarInfo[];
   /** When the request for the current page went out. */
   at: number;
@@ -114,7 +114,7 @@ export class ChildLoader {
     if (any) this.d.draw();
   }
 
-  /** Sends the next request, if there is one. Call it also when more of the tree shows. */
+  /** Sends the next request, if there is one. Call it even when more of the tree shows. */
   pump(): void {
     if (this.job || (!this.clicked.size && (this.paused || !this.stale.size)) || !this.d.shown()) return;
     const tree = this.d.tree();

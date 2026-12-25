@@ -1,6 +1,7 @@
 /**
- * Runs the frame fuzz test: writes the inputs, decodes them in TypeScript, Python and Julia, and compares the
- * results (test/fuzz/frames.ts). test/fuzz.test.ts (a short run with a fixed seed) and scripts/fuzz.mjs (long runs) use it.
+ * Runs the frame fuzz test. It writes the inputs, decodes them in TypeScript, Python and Julia, and compares the
+ * results (test/fuzz/frames.ts). test/fuzz.test.ts (a short run with a fixed seed) and scripts/fuzz.mjs (long runs) use
+ * it.
  */
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -36,7 +37,10 @@ export const juliaRunner = (julia: string, label = 'Julia'): Runner => ({
 export interface Finding {
   id: number;
   kind: 'problem' | 'disagreement' | 'slow';
-  /** For disagreements: the permitted differences that this input touches ("Header limits" in the README. Counted, not failed). */
+  /**
+   * For disagreements: the allowed differences that this input touches ("Header limits" in the README. Counted, not
+   * failed).
+   */
   open: string[];
   detail: string;
   hex: string;
@@ -84,8 +88,8 @@ export function runFrameFuzz(seed: number, n: number, runners: Runner[], workDir
       res.outcomes[kind] = (res.outcomes[kind] ?? 0) + 1;
       const add = (k: Finding['kind'], detail: string, open: string[] = []) => res.findings.push({ id: inp.id, kind: k, open, detail, hex: inp.hex.length > 4000 ? `${inp.hex.slice(0, 4000)}…` : inp.hex, max: inp.max });
       res.slowestMs.TypeScript = Math.max(res.slowestMs.TypeScript!, t.ms);
-      // If the chunk plans do not agree, the decoder is the cause, unless the V8 key bug can explain the difference
-      // (it can make the same text parse differently two times: refer to V8_KEY_BUG). A crash is always a finding.
+      // If the chunk plans do not agree, the decoder is the cause, unless the V8 key bug can explain the difference (it
+      // can make the same text parse differently twice: see V8_KEY_BUG). A crash is always a finding.
       if (t.problem) add('problem', `TypeScript: ${t.problem}`, t.problem.includes('another outcome') ? openFeatures(Buffer.from(inp.hex, 'hex').toString('latin1')).filter((f) => f === V8_KEY_BUG) : []);
       if (t.ms > SLOW_MS) add('slow', `TypeScript took ${t.ms.toFixed(0)} ms`);
       for (const o of others) {
@@ -109,5 +113,5 @@ export function runFrameFuzz(seed: number, n: number, runners: Runner[], workDir
   return res;
 }
 
-/** The findings that fail a run: all findings except the disagreements that the protocol permits. */
+/** The findings that fail a run: all findings except the disagreements that the protocol allows. */
 export const failures = (r: FrameFuzzResult) => r.findings.filter((f) => !((f.kind === 'disagreement' || f.kind === 'problem') && f.open.length > 0));

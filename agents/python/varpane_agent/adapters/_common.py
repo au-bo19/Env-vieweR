@@ -221,7 +221,7 @@ def float_text(x: Any, single: bool) -> str:
 
 
 def value_text(info: Dict[str, Any], x: Any) -> Optional[str]:
-    """The text of get_cell for the value x of the column `info` (None for missing). NaN of a float column is a value."""
+    """The text of get_cell for the column's value x `info` (None for missing). NaN of a float column is a value."""
     lt = info.get("logical_type")
     if lt in ("float32", "float64") and x is not None and type(x).__name__ != "NAType":
         return float_text(x, lt == "float32")
@@ -448,7 +448,7 @@ def column_summary(type_name: str, n: int, first: List[Any]) -> str:
 
 
 class SizeCache:
-    """The size in bytes of each object, calculated one time for each (identity, shape key). Removed when the object dies."""
+    """The size in bytes of each object, computed once for each (identity, shape key). Removed when the object dies."""
 
     def __init__(self) -> None:
         self._d: Dict[int, Tuple[Any, Tuple[int, bool]]] = {}

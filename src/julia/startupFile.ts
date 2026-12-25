@@ -1,7 +1,6 @@
 /**
- * The guarded line that "Env vieweR: Enable for Julia" adds to the startup.jl of Julia, and its removal.
- * This module does not import vscode. Node tests examine it on scratch files only. The tests never touch
- * the real startup.jl of the user.
+ * The guarded line that "Env vieweR: Enable for Julia" adds to the startup.jl of Julia, and its removal. This module
+ * does not import vscode. Node tests cover it on scratch files only. The tests never touch the user's real startup.jl.
  */
 import fs from 'node:fs';
 import os from 'node:os';
@@ -52,7 +51,7 @@ export function removeLine(text: string): { text: string; changed: boolean } {
   return { text: out.join(eol), changed: true };
 }
 
-/** The file that `file` stands for: follows symbolic links, also when the last target does not exist (yet). */
+/** The file that `file` stands for: follows symbolic links, even when the last target does not exist (yet). */
 function linkTarget(file: string): string {
   for (let hops = 0; ; hops++) {
     let next: string;

@@ -18,7 +18,7 @@ const NUMERIC_ENCODING = Dict{DataType,String}(
     Float32 => "f32", Float64 => "f64",
 )
 
-too_large(needed::Integer, available::Integer) = ProtoError("TOO_LARGE", "The page is too large; ask for fewer rows or columns.",
+too_large(needed::Integer, available::Integer) = ProtoError("TOO_LARGE", "The page is too large. Ask for fewer rows or columns.",
     Dict{String,Any}("needed_bytes" => Int(needed), "available_bytes" => Int(available)))
 
 """Reserves `nbytes` bytes set to zero (padded to 8). Returns the BufRef and the buffer to fill."""

@@ -1,5 +1,5 @@
-# All budgets and limits of the Julia agent, in one place (refer to "Safety rules" in docs/DESIGN.md).
-# One mutable struct with typed fields: reads are type-stable, and tests change values by assignment
+# All budgets and limits of the Julia agent, in one place (see "Safety rules" in docs/DESIGN.md). One mutable struct
+# with typed fields: reads are type-stable, and tests change values by assignment
 # (`VarPaneAgent.CONFIG.request_budget_ms = 5`). The values that copy the wire protocol must agree with
 # protocol/types.ts.
 
@@ -13,11 +13,11 @@ Base.@kwdef mutable struct Config
     # ---- rule 7: the user's next command is never delayed ----
     request_budget_ms::Float64 = 20.0    # synchronous work for each request on the REPL thread. The log records the requests that take longer
     list_target_ms::Float64 = 20.0       # 1,000 variables (targets table)
-    show_timeout_ms::Float64 = 20.0      # the maximum wait for a `show` of the user in get_value_preview
-    # On by default. A `show` of the user runs on a :default thread, with a size limit. The agent discards a
-    # late result. Known risk: a `show` that loops without a write has no GC safepoint, so the next garbage
-    # collection stops all threads until the loop ends, which includes the REPL thread. Off: previews of
-    # unknown types come only from their fields (getfield, no user code).
+    show_timeout_ms::Float64 = 20.0      # the maximum wait for a user `show` in get_value_preview
+    # On by default. A `show` of the user runs on a :default thread, with a size limit. The agent discards a late
+    # result. Known risk: a `show` that loops without a write has no GC safepoint. The next garbage collection then
+    # stops all threads, including the REPL thread, until the loop ends. Off: previews of unknown types come only from
+    # their fields (getfield, no user code).
     user_show::Bool = true
     entry_scan_budget_ms::Float64 = 20.0 # to find {entry: n} by iteration. After that, TOO_SLOW
 

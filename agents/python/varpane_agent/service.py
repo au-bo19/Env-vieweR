@@ -1,7 +1,7 @@
-"""The request handlers. No I/O here: agent.py calls `handle` on its worker thread (and tests call it
-directly). Each handler returns (result, payload parts), raises ProtoError, or returns DEFERRED and replies
-later through `self.ctx` (deferred.ReqCtx): sorts, filters, profiles and size estimates run as jobs on their
-own threads (engine/), and pages after the first screen of a sort wait.
+"""The request handlers. No I/O here: agent.py calls `handle` on its worker thread (and tests call it directly). Each
+handler returns (result, payload parts), raises ProtoError, or returns DEFERRED and replies later through `self.ctx`
+(deferred.ReqCtx). Sorts, filters, profiles and size estimates are deferred, because they run as jobs on their own
+threads (engine/). Pages after the first screen of a sort also wait.
 """
 
 from __future__ import annotations
@@ -29,8 +29,8 @@ class Service:
         self.listing = Listing()
         self.views = Views()
         self.generation = 0
-        # The reply channel of the current request (agent.py sets it), the frame check for jobs,
-        # the cancelled requests (agent.py sets it), and the cancel functions of the requests in progress.
+        # The reply channel of the current request and the cancelled requests (agent.py sets both), the frame check for
+        # jobs, and the cancel functions of the requests in progress.
         self.ctx = ReqCtx()
         self.busy_check: Callable[[], bool] = lambda: False
         self.is_cancelled: Callable[[int], bool] = lambda rid: False
@@ -182,8 +182,8 @@ class Service:
         rid, inflight = self.ctx.rid, self.inflight
         inflight[rid] = job.cancel
         job.on_finish(lambda: inflight.pop(rid, None))
-        # A cancel that came while the handler prepared the job did not find it. The reader thread adds the ID
-        # first and then looks for the job, so one of the two sees the other.
+        # A cancel that came while the handler prepared the job did not find it. The reader thread adds the ID first and
+        # then looks for the job, so at least one side sees the other.
         if self.is_cancelled(rid):
             job.cancel()
 

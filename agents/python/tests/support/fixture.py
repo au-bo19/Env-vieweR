@@ -1,14 +1,14 @@
 """The session conformance fixture "standard-v1" for the Python agent (protocol/README.md).
 
-`mix()` and `cell()` make exactly the same values as agents/mock/table.ts (32-bit integer arithmetic), so
-the virtual tables here hold the same cells as the tables of the mock. A test-only adapter serves `big`
-(30,000,000 x 30) and `small`. Its Source calculates each page on request and writes it with the real
-PageWriter of the agent. A real 30M x 30 frame needs approximately 5.5 GB (refer to
+`mix()` and `cell()` make exactly the same values as agents/mock/table.ts (32-bit integer arithmetic), so the virtual
+tables here hold the same cells as the mock's tables. A test-only adapter serves `big` (30,000,000 x 30) and `small`.
+Its Source computes each page on request and writes it with the agent's real PageWriter. A real 30M x 30 frame needs
+about 5.5 GB (see
 `npm run conformance:py:real`, which makes real pandas and polars frames instead).
 
-`sf` (10,000 x 12, sfTable() in agents/mock/table.ts) contains the cases that sorts and filters get wrong.
-Its virtual Source also gives the engine of the agent its columns (engine_column: numpy arrays when numpy is
-loaded, Python lists otherwise) and gets the rows for sorted pages (write_rows).
+`sf` (10,000 x 12, sfTable() in agents/mock/table.ts) contains the cases that sorts and filters get wrong. Its virtual
+Source also gives the agent's engine its columns (engine_column) and gets the rows for sorted pages (write_rows). The
+columns are numpy arrays when numpy is loaded, and Python lists otherwise.
 
 Use in a REPL:  import fixture; fixture.install(globals())
 """
@@ -163,7 +163,7 @@ def cell(kind: str, r: int, c: int) -> Any:
 
 
 class VirtualTable:
-    """A deterministic table whose cells are calculated on request."""
+    """A deterministic table whose cells are computed on request."""
 
     def __init__(self, nrows: int, kinds: List[str], names: List[str], seed: int = 0) -> None:
         self.nrows = nrows

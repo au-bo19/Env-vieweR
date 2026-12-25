@@ -1,5 +1,5 @@
-// The extension part of the Variables pane against the mock agent: the list demand, the full list and then the
-// differences in order, the session choice, children, open.
+// The extension part of the Variables pane against the mock agent: the list demand, the full list, then the differences
+// in order. Also the session choice, children and open.
 import { after, before, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { VarInfo } from '../../protocol/types.ts';
@@ -68,7 +68,7 @@ describe('variables pane model', () => {
     send({ kind: 'open', sessionId: s.id, info: s.vars.get('big')! });
     assert.equal(opened.length, 1);
 
-    // The model discards messages from a different document epoch.
+    // The model discards messages from another document epoch.
     out.length = 0;
     m.handle({ kind: 'getChildren', epoch: EPOCH + 1, req: 6, sessionId: s.id, path: [{ name: 'cfg' }], offset: 0 });
     await new Promise((r) => setTimeout(r, 100));

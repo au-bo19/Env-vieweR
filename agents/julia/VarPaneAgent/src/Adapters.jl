@@ -98,8 +98,8 @@ function src_snapshot(s::ColumnsSource, @nospecialize(x), col0::Int)
 end
 src_snapshot(s::Source, @nospecialize(x), col0::Int) = throw(unsortable_error(src_columns(s)[col0 + 1]))
 
-# Not specialized on the column types: a comprehension over columns of one type has a concrete type, which
-# would compile this function again for each new combination of column types (approximately 30 ms each).
+# Not specialized on the column types. A comprehension over columns of one type has a concrete type, so Julia would
+# compile this function again for each new combination of column types (about 30 ms each).
 function shape_of(nrows::Int, @nospecialize(names), @nospecialize(cols))
     ns = Any[String(n) for n in names]
     ts = Any[eltype(c) for c in cols]
@@ -221,7 +221,7 @@ function adapter_matches(::RowVectorAdapter, @nospecialize(T))
     E isa DataType && E <: NamedTuple && isconcretetype(E) && fieldcount(E) > 0
 end
 
-"""Column j of a row table, as a lazy vector (one page at a time is read from it)."""
+"""Column j of a row table, as a lazy vector (the agent reads one page at a time from it)."""
 struct FieldColumn{T,V} <: AbstractVector{T}
     rows::V
     j::Int
@@ -252,7 +252,7 @@ function adapter_open(::RowVectorAdapter, @nospecialize(x))
 end
 
 # ---------------------------------------------------------------------------------------------
-# DataFrames.jl: the columns are the vectors of the user. The adapter reads them without a copy
+# DataFrames.jl: the columns are the user's vectors. The adapter reads them without a copy
 # ---------------------------------------------------------------------------------------------
 
 struct DataFrameAdapter <: Adapter
@@ -355,7 +355,7 @@ function adapter_child(a::TablesAdapter, @nospecialize(x), elem)
 end
 
 function adapter_open(a::TablesAdapter, @nospecialize(x))
-    adapter_kind(a, typeof(x)) == "lazy" && throw(unsupported("This table can only be read row by row; it is not evaluated."))
+    adapter_kind(a, typeof(x)) == "lazy" && throw(unsupported("This table can only be read row by row, so it is not evaluated."))
     names = tb_names(a, x)
     getcol = tb_getcol(a)
     cols = Any[getcol(x, j) for j in eachindex(names)]

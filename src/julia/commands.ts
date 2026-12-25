@@ -3,9 +3,9 @@
  * - "Env vieweR: Enable for Julia" adds one guarded line to the startup.jl of Julia, after the user agrees.
  * - "Env vieweR: Disable for Julia" removes exactly that line.
  * - "Env vieweR: Precompile Julia Agent" precompiles the agent into the depot of Env vieweR.
- * The precompilation also runs in the background after activation (when the line is present) and after
- * Enable, and before "Attach to Session…" attaches a Julia REPL (ensurePrecompiled). When a Julia REPL opens
- * without the line, a notification offers Enable one time.
+ * The precompilation also runs in the background after activation (when the line is present) and after Enable, and
+ * before "Attach to Session…" attaches a Julia REPL (ensurePrecompiled). When a Julia REPL opens without the line, a
+ * notification offers Enable once.
  */
 import * as vscode from 'vscode';
 import { execFile } from 'node:child_process';
@@ -21,7 +21,10 @@ function run(exe: string, args: string[], env: NodeJS.ProcessEnv = process.env, 
   });
 }
 
-/** The Julia executables to use: `julia.executablePath` of the Julia extension (in Restricted Mode, only the value of the user), and `julia` on PATH. */
+/**
+ * The Julia executables to use: `julia.executablePath` of the Julia extension (in Restricted Mode, only the user's
+ * value), and `julia` on PATH.
+ */
 export async function detectJulias(): Promise<JuliaInfo[]> {
   const cfg = vscode.workspace.getConfiguration('julia');
   const configured = juliaPathSetting(cfg.inspect<string>('executablePath'), vscode.workspace.isTrusted, cfg.get<string>('executablePath'));
@@ -88,7 +91,7 @@ export class JuliaSupport {
     }
     const pick = await vscode.window.showInformationMessage(
       'Enable Env vieweR for Julia?',
-      { modal: true, detail: `This adds one line to ${file}:\n\n${STARTUP_LINE}\n\nIt does nothing unless a Julia REPL starts from VS Code with Env vieweR running. "Env vieweR: Disable for Julia" removes it.` },
+      { modal: true, detail: `This adds one line to ${file}:\n\n${STARTUP_LINE}\n\nThe line only works in a Julia REPL that starts from VS Code while Env vieweR runs. To remove the line, run "Env vieweR: Disable for Julia".` },
       'Add line',
     );
     if (pick !== 'Add line') return;
@@ -135,11 +138,11 @@ export class JuliaSupport {
 
   /**
    * Before "Attach to Session…" types the Julia attach line, and before the Jupyter bridge injects into an IJulia
-   * kernel: makes sure that the agent is precompiled for each Julia that the extension finds. The attach line and
-   * kernel.jl load only a precompiled agent. Without the startup line, the background precompilation does not run,
-   * so the first attach or notebook for a Julia version must start it.
-   * A notification shows the progress, because the user waits. Returns false when the extension found no Julia
-   * or no Julia has a precompiled agent. The attach line can still work then (a Julia that the extension does not find).
+   * kernel: make sure that the agent is precompiled for each Julia that the extension finds. The attach line and
+   * kernel.jl load only a precompiled agent. Without the startup line, the background precompilation does not run, so
+   * the first attach or notebook for a Julia version must start it.
+   * A notification shows the progress, because the user waits. Returns false when the extension found no Julia or no
+   * Julia has a precompiled agent. The attach line can still work then (with a Julia that the extension does not find).
    */
   async ensurePrecompiled(): Promise<boolean> {
     const js = await detectJulias();
@@ -150,7 +153,7 @@ export class JuliaSupport {
     const missing = js.filter((j) => !isPrecompiled(this.depot, v, j.version) && !this.failed.has(j.version));
     if (missing.length > 0) {
       await vscode.window.withProgress(
-        { location: vscode.ProgressLocation.Notification, title: `Env vieweR: precompiling the agent for Julia ${missing.map((j) => j.version).join(', ')} (one time only)…` },
+        { location: vscode.ProgressLocation.Notification, title: `Env vieweR: precompiling the agent for Julia ${missing.map((j) => j.version).join(', ')} (only once)…` },
         () => this.precompile(false, missing, false),
       );
     }
@@ -181,14 +184,14 @@ export class JuliaSupport {
           this.failed.add(j.version);
           this.log.error(`Julia ${j.version}: precompiling the agent failed:\n${r.output}`);
         }
-        if (force) void vscode.window.showInformationMessage(r.ok ? `Env vieweR: the Julia ${j.version} agent is precompiled.` : `Env vieweR: precompiling for Julia ${j.version} failed; see the Env vieweR output.`);
+        if (force) void vscode.window.showInformationMessage(r.ok ? `Env vieweR: the Julia ${j.version} agent is precompiled.` : `Env vieweR could not precompile the agent for Julia ${j.version}. For details, see the Env vieweR output.`);
       }
     };
     this.precompiling = work().finally(() => (this.precompiling = undefined));
     return this.precompiling;
   }
 
-  /** Offers Enable one time, when a Julia REPL opens and the startup line is not there. */
+  /** Offers Enable once, when a Julia REPL opens and the startup line is not there. */
   private async maybeOffer(t: vscode.Terminal): Promise<void> {
     if (!/^Julia REPL/.test(t.name)) return;
     if (this.context.globalState.get<boolean>(DONT_ASK_KEY)) return;

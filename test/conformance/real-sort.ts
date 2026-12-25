@@ -3,10 +3,10 @@
 //
 // The expected answers come from the generator (agents/mock/table.ts, mix()) through the TS reference engine,
 // without 30M rows in memory:
-// - the first page of each sort exactly: a candidate scan keeps the best 256 rows (one comparison with the
-//   current 256th row for most rows), then sorts them;
-// - order invariants on sampled pages: the keys of the row IDs of the page, calculated again from mix(), are in
-//   order (ties by row number), and the pages join in order;
+// - the first page of each sort exactly. A candidate scan keeps the best 256 rows (most rows need one comparison with
+//   the current 256th row), then sorts them.
+// - order invariants on sampled pages: the test computes the keys of the page's row IDs again from mix(). They must be
+//   in order (ties by row number), and the pages must join in order.
 // - nrows_visible exactly for filters and a search: a count pass.
 // The checks compare only row IDs, so the cell encodings of the agents (the datetimes of Julia in ms) are not important.
 import { test } from 'node:test';

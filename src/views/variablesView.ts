@@ -1,10 +1,10 @@
 /**
- * The Variables pane: a WebviewView in the activity bar container of Env vieweR (refer to docs/DESIGN.md).
+ * The Variables pane: a WebviewView in the activity bar container of Env vieweR (see docs/DESIGN.md).
  *
  * - A plain TypeScript webview (webview/variables/), a CSP nonce for each load, no retainContextWhenHidden:
  *   VS Code destroys the document of a hidden pane. The pane gets the full cached list when it shows again.
- * - No work while hidden: the pane holds a list demand on the registry only while it is visible. Thus
- *   idle events of the agents cause lists only then. At other times, sessions only mark their list as old.
+ * - No work while hidden: the pane holds a list demand on the registry only while it is visible. So idle events of the
+ *   agents cause lists only then. At other times, sessions only mark their list as old.
  * - The pane opens tables through TableViews.open.
  */
 import * as vscode from 'vscode';
@@ -88,7 +88,7 @@ export class VariablesView implements vscode.WebviewViewProvider {
     }
   }
 
-  /** Tests: the state of the pane, after it loaded (`ui`: type into the search field, push Enter on a result). */
+  /** Tests: the state of the pane, after it loaded (`ui`: type into the search field, press Enter on a result). */
   async probe(bench?: number, timeoutMs = 10000, ui: { type?: string; enterHit?: number; expand?: string } = {}): Promise<PaneSnapshot> {
     const t0 = Date.now();
     for (;;) {
@@ -104,7 +104,7 @@ export class VariablesView implements vscode.WebviewViewProvider {
     }
   }
 
-  /** True when the pane asks the registry for lists at this time. */
+  /** True when the pane asks the registry for lists now. */
   get listing(): boolean {
     return !!this.demand;
   }

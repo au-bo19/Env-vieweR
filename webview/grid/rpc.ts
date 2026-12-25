@@ -83,9 +83,9 @@ export class Rpc {
   onProgress: ((req: number, done: number, total: number, phase?: string) => void) | undefined;
 
   /**
-   * Cancels a request. Pages, cells and profiles fail with CANCELLED immediately. A sort or filter waits
-   * for the reply of the agent (CANCELLED, or its result if it was complete): a sort that showed a first
-   * screen reverts in the agent first, and the pages that come after that reply show the reverted rows.
+   * Cancels a request. Pages, cells and profiles fail with CANCELLED immediately. A sort or filter waits for the
+   * agent's reply (CANCELLED, or its result if it was already complete). A sort that showed a first screen reverts in
+   * the agent first, and the pages that come after that reply show the reverted rows.
    */
   cancel(req: number): void {
     const p = this.pending.get(req);

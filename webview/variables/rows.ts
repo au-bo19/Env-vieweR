@@ -1,10 +1,10 @@
 /**
- * The model of the Variables pane, without DOM: the variables of the session in four groups, the expanded
- * nodes with their loaded children, and the flat row list that the virtual list draws.
+ * The model of the Variables pane, without DOM. It holds the session's variables in four groups, the expanded nodes
+ * with their loaded children, and the flat row list that the virtual list draws.
  *
- * The differences update the maps and increase a version for each changed key. Thus the list draws again only
- * the rows whose content changed. The model calculates the row order again only when names are added or removed,
- * or when a node is expanded or collapsed. Node tests examine it (test/variables/rows.test.ts).
+ * The differences update the maps and increase a version for each changed key. So the list redraws only the rows whose
+ * content changed. The model computes the row order again only when names are added or removed, or when a node is
+ * expanded or collapsed. Node tests cover it (test/variables/rows.test.ts).
  */
 import type { Path, VarInfo } from '../../protocol/types.ts';
 import { formatBytes } from '../shared/bytes.ts';
@@ -53,11 +53,11 @@ export interface ColumnLayout {
 }
 
 /**
- * Fits the column widths of the user (Name, Type, Size) into the pane, so that Value stays visible. When
- * they do not fit, the function hides Size first, then Type. A narrow pane shows Name and Value, as the
- * list view of RStudio does. If Name alone is still too wide, it becomes narrower (down to MIN_NAME_W, and never
- * wider than the width that the user set). The widths that the user set stay, and they come back when the pane
- * becomes wider. `width` 0 (no layout yet) changes nothing.
+ * Fits the user's column widths (Name, Type, Size) into the pane, so that Value stays visible. When they do not fit,
+ * the function hides Size first, then Type. A narrow pane shows Name and Value, as the list view of RStudio does. If
+ * Name alone is still too wide, it becomes narrower (down to MIN_NAME_W, and never wider than the width that the user
+ * set). The widths that the user set stay, and they come back when the pane becomes wider. `width` 0 (no layout yet)
+ * changes nothing.
  */
 export function columnLayout(width: number, widths: readonly [number, number, number]): ColumnLayout {
   const [name, type, size] = widths;
@@ -84,7 +84,7 @@ export interface Row {
   group?: GroupId;
   info?: VarInfo;
   expanded?: boolean;
-  /** group: the number of variables. more: the number of children loaded at this time. */
+  /** group: the number of variables. more: the number of children loaded now. */
   count?: number;
   text?: string;
   /** more, loading, error: the path key of the parent. */
@@ -137,7 +137,7 @@ export class VarTree {
     return c;
   }
 
-  /** True when the row order must be made again (the structure changed). */
+  /** True when the row order must be rebuilt (the structure changed). */
   get structureDirty(): boolean {
     return this.cache === null;
   }
@@ -199,10 +199,9 @@ export class VarTree {
   }
 
   /**
-   * Expands or collapses a node. Returns true when the pane must get its children: at each expand. The pane
-   * does not get the children of a collapsed node again when its value changes, so its old children can be out
-   * of date. An error also gets a new try in this way. The old children stay on the screen, marked as loading,
-   * until the reply comes.
+   * Expands or collapses a node. Returns true when the pane must get its children: at each expand. The pane does not
+   * get the children of a collapsed node again when its value changes, so its old children can be out of date. This
+   * also retries after an error. The old children stay on the screen, marked as loading, until the reply comes.
    */
   toggle(key: string): boolean {
     this.cache = null;

@@ -1,22 +1,22 @@
 /**
- * The extension part of the Variables pane, without vscode: the session that the pane shows, the
- * registry changes as pane messages, get_children requests, and the search. Node tests examine it against
- * the mock agent and with fake editor links.
+ * The extension part of the Variables pane, without vscode: the session that the pane shows, the registry changes as
+ * pane messages, get_children requests, and the search. Node tests cover it against the mock agent and with fake editor
+ * links.
  *
  * The session that the pane shows:
  * 1. Pinned: the pinned session, until the user removes the pin or the session goes away. A selection in the header pins a session.
  * 2. The active editor changes to an editor with a linked live session: show that session.
- * 3. An idle event (a session completed code): show that session. Exception: while the active
- *    editor is a notebook or an Interactive Window whose kernel has a live session, an idle event from
- *    a different kernel does not change the pane. Terminals, REPLs and the Native REPL always change it.
- * 4. The session on the screen goes away: show the linked session of the active editor, else the session that
- *    most recently completed code. A kernel that disconnects stays on the screen (in gray), because its restart
- *    replaces it without a flicker. This occurs while the pane is pinned or while its notebook is the active
- *    editor, until it restarts or the registry removes it. In other cases, it stays for RESTART_WAIT_MS at most.
- *    During this time, idle events from other sessions change the pane.
+ * 3. An idle event (a session completed code): show that session. There is one exception. While the active editor is a
+ *    notebook or an Interactive Window whose kernel has a live session, an idle event from another kernel does not
+ *    change the pane. Terminals, REPLs and the Native REPL always change it.
+ * 4. The session on the screen goes away: show the linked session of the active editor, else the session that most
+ *    recently completed code. A kernel that disconnects stays on the screen (in gray), because its restart replaces it
+ *    without a flicker. This happens while the pane is pinned or while its notebook is the active editor, until it
+ *    restarts or the registry removes it. Otherwise, it stays for RESTART_WAIT_MS at most. During this time, idle
+ *    events from other sessions change the pane.
  *
- * Variables: on `ready`, the webview gets the full cached list of the session. After that, it gets the
- * differences of each list in the same order as the registry applied them. Thus the two stay the same.
+ * Variables: on `ready`, the webview gets the full cached list of the session. After that, it gets the differences of
+ * each list in the same order as the registry applied them. So both stay the same.
  */
 import type { VarInfo } from '../../protocol/types.ts';
 import { RequestError } from '../ipc/connection.ts';
@@ -37,7 +37,7 @@ export interface EditorLinks {
   activeKernelSession(): string | undefined;
   /** The link ID of the active editor when it is a notebook or the Interactive Window. */
   activeLinkId(): string | undefined;
-  /** The active editor changed, or its link can have changed. */
+  /** The active editor changed, or its link may have changed. */
   onDidChange(listener: () => void): Disposable;
 }
 
@@ -71,7 +71,10 @@ export interface SwitchRecord {
 
 const nowMs = () => performance.timeOrigin + performance.now();
 
-/** How long a disconnected kernel stays on the screen while it waits for its restart (a Python restart takes approximately 1 s, IJulia more). */
+/**
+ * How long a disconnected kernel stays on the screen while it waits for its restart (a Python restart takes about 1 s,
+ * IJulia more).
+ */
 export const RESTART_WAIT_MS = 10_000;
 
 export class VariablesModel {
@@ -324,7 +327,7 @@ export class VariablesModel {
         else this.send({ kind: 'searchResult', req: msg.req, query: '', hits: [], total: 0 });
         return;
       case 'searchFocus':
-        // Sessions that ran code while the pane was hidden have old lists: get the variables of each idle session one time.
+        // Sessions that ran code while the pane was hidden have old lists: get the variables of each idle session once.
         for (const s of this.d.registry.all()) if (s.varsDirty && s.state === 'idle') void this.d.registry.refreshVariables(s.id);
         return;
       case 'reveal': {
@@ -381,8 +384,8 @@ export class VariablesModel {
   }
 
   /**
-   * Asks the webview for its state (tests). `bench` first draws that number of synthetic variables. `type` puts
-   * text in the search field, as if the user typed it. `enterHit` pushes Enter on that search result.
+   * Asks the webview for its state (tests). `bench` first draws that number of synthetic variables. `type` puts text in
+   * the search field, as if the user typed it. `enterHit` presses Enter on that search result.
    */
   probe(bench?: number, timeoutMs = 5000, ui: { type?: string; enterHit?: number; expand?: string } = {}): Promise<PaneSnapshot> {
     const probe = this.nextProbe++;

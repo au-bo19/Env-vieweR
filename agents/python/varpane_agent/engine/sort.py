@@ -1,19 +1,18 @@
 """Sorts.
 
 The order, the same in all agents:
-- ascending by value. `desc` reverses only the values. Ties keep their row order in the two directions.
+- ascending by value. `desc` reverses only the values. Ties keep their row order in both directions.
 - NaN comes after all numbers, then missing values (`nulls_last`). `nulls_last: false` puts missing values
   first, then NaN.
 - -0.0 is equal to 0.0. Strings sort by UTF-8 bytes (code points). false comes before true. Categoricals sort by code.
 - more than one key: lexicographic. The next key refines the tie runs of a key.
 
-Numbers: a parallel sample sort over the live numpy buffer. Splitters come from a sample. One threaded pass
-stores the bucket of each row (1 byte below 127 splitters, else 2). A scatter pass writes the row numbers into
-an int32 result, bucket by bucket. Then the engine sorts each range bucket separately (unstable. Only the
-buckets with ties become stable: a dense rank packed with the position, then a second unstable sort).
-The engine stores the bucket of each row, so the result is a permutation also if values change in the meantime.
-A descending sort sorts transformed keys (-x for floats, ~x for integers and booleans), so that ties stay in
-row order.
+Numbers: a parallel sample sort over the live numpy buffer. Splitters come from a sample. One threaded pass stores the
+bucket of each row (1 byte below 127 splitters, else 2). A scatter pass writes the row numbers into an int32 result,
+bucket by bucket. Then the engine sorts each range bucket separately (unstable. Only the buckets with ties become
+stable: a dense rank packed with the position, then a second unstable sort). The engine stores the bucket of each row,
+so the result is a permutation even if values change in the meantime. A descending sort sorts transformed keys (-x for
+floats, ~x for integers and booleans), so that ties stay in row order.
 """
 from __future__ import annotations
 
@@ -304,7 +303,7 @@ def refine(job: Job, out: Any, regions: List[Tuple[int, int]], rest: Sequence[Sp
         out[a:b] = order(job, rest, out[a:b].copy(), convert)
     if not small:
         return
-    # batches of approximately CHUNK rows
+    # batches of about CHUNK rows
     batches: List[List[Tuple[int, int]]] = [[]]
     size = 0
     for r in small:
@@ -432,25 +431,24 @@ def top_k(job: Job, specs: Sequence[Spec], visible: Optional[Callable[[int, int]
         isval, _ = classes(idx)
         return idx[isval]
 
-    # Equal keys are equal values (NaN and missing values are not candidates), so ties at the k-th key need no
-    # later comparison: a sort with one key can take them in row order.
+    # Equal keys are equal values (NaN and missing values are not candidates). So ties at the k-th key need no later
+    # comparison, and a sort with one key can take them in row order.
     head = _head(job, n, rows_of, kf, k, len(specs) == 1)
     return _finish_head(job, head, [Spec(col, sp.desc, True)] + list(specs[1:]), k, convert)
 
 
 def _head(job: Job, n: int, rows_of: Callable[[int, int], Any], key_of: Callable[[Any], Any], k: int, single: bool,
           lens_of: Optional[Callable[[Any], Any]] = None, same_len_upto: int = 0) -> Optional[tuple]:
-    """The rows that can be in the first k of an order whose first key is `key_of` (the keys never contradict
-    the order. rows_of(a, b) gives the candidate rows of [a, b), in row order):
+    """The rows that can be in the first k of an order whose first key is `key_of`. The keys never contradict the order.
+    rows_of(a, b) gives the candidate rows of [a, b), in row order. The result is one of these:
     - ("rows", r): all rows whose key is at most the k-th smallest key t, MAX_CANDIDATES at most. The
       caller sorts them fully.
-    - ("head", lt, eq): with one key, when more rows tie at t and the tied values are the same:
-      the rows below t (fewer than k) and the first k rows equal to t in row order (they come in that
-      order). For strings (lens_of), the same means that all tied strings have the same length, at most
-      `same_len_upto` bytes (the bytes that the key covers).
+    - ("head", lt, eq): with one key, when more rows tie at t and the tied values are the same. These are the rows below
+      t (fewer than k) and the first k rows equal to t, in row order. For strings (lens_of), the same means that all
+      tied strings have the same length, at most `same_len_upto` bytes (the bytes that the key covers).
     - None in other cases, or with fewer than k candidates.
-    One pass keeps the k smallest keys of each chunk. t is never above the k-th key of a chunk, so the function
-    reads again only the chunks whose k-th key is equal to t."""
+    One pass keeps the k smallest keys of each chunk. t is never above the k-th key of a chunk, so a second read is
+    needed only for the chunks whose k-th key is equal to t."""
     np = np_mod()
     sp = spans(n, CHUNK)
 
@@ -465,8 +463,8 @@ def _head(job: Job, n: int, rows_of: Callable[[int, int], Any], key_of: Callable
         return i, idx[kv < t], eq[:k], len(eq), ln
 
     def one(i: int) -> tuple:
-        """The k smallest keys of the chunk and their rows, its k-th key (None: all rows are here), and its
-        rows equal to its smallest key as split() gives them (many ties: t is often that key)."""
+        """The k smallest keys of the chunk and their rows, and its k-th key (None: all rows are here). Also its rows
+        equal to its smallest key, as split() gives them, because with many ties, t is often that key."""
         idx = rows_of(*sp[i])
         kv = key_of(idx)
         if len(idx) <= k:
@@ -530,10 +528,10 @@ def _finish_head(job: Job, head: Optional[tuple], vspec: List[Spec], k: int, con
 
 def _top_k_strings(job: Job, sp: Spec, rest: List[Spec], visible: Optional[Callable[[int, int], Any]], k: int,
                    convert: Optional[Callable[[ECol], ECol]]) -> Optional[Any]:
-    """top_k for Arrow strings: the 8-byte keys after the common prefix of the column (strings.StrCol. A key
-    order never contradicts the string order), through _head. Tied strings are the same when they all have
-    one length within the bytes of the key. None when the keys have too many ties in other ways (long shared
-    heads after the common prefix) or when missing values come first."""
+    """top_k for Arrow strings: the 8-byte keys after the column's common prefix (strings.StrCol. A key order never
+    contradicts the string order), through _head. Tied strings are the same when they all have one length within the
+    bytes of the key. None when the keys have too many ties in other ways (long shared heads after the common prefix) or
+    when missing values come first."""
     from .strings import StrCol, common_prefix
     np = np_mod()
     col = sp.col
@@ -558,11 +556,11 @@ def _top_k_strings(job: Job, sp: Spec, rest: List[Spec], visible: Optional[Calla
 
 def _top_k_polars(job: Job, sp: Spec, rest: List[Spec], visible: Optional[Callable[[int, int], Any]], k: int,
                   convert: Optional[Callable[[ECol], ECol]]) -> Optional[Any]:
-    """top_k for polars strings, with the comparisons of polars (byte order, as its arg_sort): a limit t from
-    a sorted sample of the visible rows, then all visible rows <= t (>= t for descending) in one vectorized
-    pass. When at least k rows and at most MAX_CANDIDATES pass, they contain the first k rows of the final
-    order (with the ties at t), and only they are sorted. Categorical (sorted by its strings, which would
-    need a cast of the full column) and sorts with missing values first return None."""
+    """top_k for polars strings, with the comparisons of polars (byte order, as its arg_sort). It takes a limit t from a
+    sorted sample of the visible rows, then all visible rows <= t (>= t for descending) in one vectorized pass. When at
+    least k rows and at most MAX_CANDIDATES pass, they contain the first k rows of the final order (with the ties at t),
+    so it sorts only those. Categorical (sorted by its strings, which would need a cast of the full column) and sorts
+    with missing values first return None."""
     import sys
     np = np_mod()
     pl = sys.modules.get("polars")
@@ -583,7 +581,7 @@ def _top_k_polars(job: Job, sp: Spec, rest: List[Spec], visible: Optional[Callab
     m = len(sample)
     if m == 0:
         return None
-    # Approximately 8 screens of rows below the limit, so that ties and sample errors seldom need a second try.
+    # About 8 screens of rows below the limit, so that ties and sample errors rarely need a second try.
     r = min(m - 1, max(0, int(8 * k * m / max(1, int(vis.sum()) if vis is not None else n))))
     for _ in range(6):
         job.check()

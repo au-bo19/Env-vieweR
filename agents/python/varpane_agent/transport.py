@@ -1,14 +1,14 @@
-"""Byte streams to the socket of the extension.
+"""Byte streams to the extension's socket.
 
-- Windows: a named pipe, opened with FILE_FLAG_OVERLAPPED through `_winapi` (standard library). With
-  open(path, "r+b"), a read that waits on one thread blocks all writes on the handle until data arrives
-  (measured: 1.7 s), and the agent reads on one thread while other threads write events and responses.
-  Overlapped handles let one reader and serialized writers operate independently.
+- Windows: a named pipe, opened with FILE_FLAG_OVERLAPPED through `_winapi` (standard library). With open(path, "r+b"),
+  a read that waits on one thread blocks all writes on the handle until data arrives (measured: 1.7 s), and the agent
+  reads on one thread while other threads write events and responses. Overlapped handles let one reader and serialized
+  writers work independently.
 - Linux and macOS: a Unix domain socket.
 
-The two classes have read(n) -> bytes (b"" at the end of the stream), write(data) and close(). All are
-thread-safe in the way that the agent uses them: one reader thread, any number of writers (serialized by a
-lock), and close() from any thread, which wakes a read that waits.
+Both classes have read(n) -> bytes (b"" at the end of the stream), write(data) and close(). They are thread-safe for the
+way the agent uses them: one reader thread, any number of writers (serialized by a lock), and close() from any thread,
+which wakes a waiting read.
 """
 
 from __future__ import annotations

@@ -307,7 +307,7 @@ function handle(id: number, method: Method, p: Record<string, unknown>): Answer 
       need(p.dicts_known === undefined || (typeof p.dicts_known === 'object' && p.dicts_known !== null), 'dicts_known must be an object');
       const start = p.row_start as number, count = p.row_count as number;
       const page = () => {
-        if (v.stale === 'shape_changed' || v.stale === 'removed') throw new Fail('STALE', 'The table changed; reopen it.');
+        if (v.stale === 'shape_changed' || v.stale === 'removed') throw new Fail('STALE', 'The table changed. Reopen it.');
         const fs = v.job?.firstScreen;
         const rows = fs ?? visibleRows(v);
         const b = buildPage(v.table, v.id, v.version, start, count, p.columns as number[], (p.dicts_known ?? {}) as Record<string, number>, rows, nvisible(v));
@@ -457,7 +457,7 @@ function whenReady(v: View, id: number, within: (fs: Int32Array) => boolean, ans
 function gate(v: View, key: string): void {
   if (failNextTooLarge) {
     failNextTooLarge = false;
-    throw new Fail('TOO_LARGE', 'Not enough memory: this needs about 480 MB; 300 MB is available.', { needed_bytes: 480_000_000, available_bytes: 300_000_000 });
+    throw new Fail('TOO_LARGE', 'Not enough memory: this needs about 480 MB, but only 300 MB is available.', { needed_bytes: 480_000_000, available_bytes: 300_000_000 });
   }
   if (slowMs > 0) {
     const now = Date.now();

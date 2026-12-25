@@ -23,7 +23,7 @@
   "capabilities": {
     "untrustedWorkspaces": {
       "supported": "limited",
-      "description": "In Restricted Mode, Env vieweR does not use a workspace's julia.executablePath: it runs the Julia from your user settings or PATH."
+      "description": "In Restricted Mode, Env vieweR ignores the julia.executablePath of a workspace. It runs the Julia from your user settings or from PATH."
     }
   },
   "extensionKind": [
@@ -148,37 +148,37 @@
           "type": "boolean",
           "default": true,
           "scope": "application",
-          "markdownDescription": "Also set the `VARPANE_*` variables and the Python startup shim in the extension host's own environment, so the Python extension's Native REPL (which inherits it) loads the Env vieweR agent automatically. This also reaches other Python processes the extension host starts, where the shim stays inactive. When off, use Attach in the Native REPL. Takes effect after a window reload. This setting applies only from your user settings, also in remote windows. A project cannot change it."
+          "markdownDescription": "Connect the Native REPL of the Python extension automatically. Env vieweR puts the `VARPANE_*` variables and the Python startup shim into the environment of the extension host, and the Native REPL inherits them. Other Python processes that the extension host starts also get them, but the shim stays inactive there. If you turn this setting off, use **Attach** in the Native REPL. A change takes effect after you reload the window. This setting applies only from your user settings, even in remote windows. A project cannot change it."
         },
         "envViewer.busyTimeoutMs": {
           "type": "number",
           "default": 250,
           "minimum": 50,
-          "description": "A session that sends nothing for this long after a request is shown as busy. It is never treated as disconnected for being slow."
+          "description": "If a session sends nothing for this many milliseconds after a request, the pane shows it as busy. A slow session never counts as disconnected."
         },
         "envViewer.disconnectedGraceSeconds": {
           "type": "number",
           "default": 30,
           "minimum": 0,
-          "description": "How long a disconnected session stays listed (greyed out) before it is removed."
+          "description": "How many seconds a disconnected session stays in the list, in gray, before Env vieweR removes it."
         },
         "envViewer.memoryReserveMB": {
           "type": "number",
           "default": 0,
           "minimum": 0,
-          "markdownDescription": "Memory that sorting and filtering always leave free, in MB. An operation that would need more than the available memory minus this reserve is refused before it starts. `0` means automatic: the larger of 1 GB and 10% of the RAM (or of the container's limit). Values below 256 are raised to 256. Applies to sessions started after the change."
+          "markdownDescription": "The memory, in MB, that sorts and filters always leave free. If an operation needs more than the available memory minus this reserve, Env vieweR refuses it before it starts. `0` means automatic: the larger of 1 GB and 10% of the RAM (or of the container's limit). Env vieweR raises other values below 256 to 256. A change applies to sessions that start after it."
         },
         "envViewer.slowOperationSeconds": {
           "type": "number",
           "default": 30,
           "minimum": 1,
           "maximum": 86400,
-          "markdownDescription": "A sort or filter estimated to take longer than this many seconds asks first (\"Sort anyway?\"). Applies to sessions started after the change."
+          "markdownDescription": "If the estimated time of a sort or filter is longer than this many seconds, Env vieweR asks you first (\"Sort anyway?\"). A change applies to sessions that start after it."
         },
         "envViewer.jupyter.autoAttach": {
           "type": "boolean",
           "default": true,
-          "markdownDescription": "Show the variables of Jupyter kernels (notebooks and the Interactive Window) automatically: after a cell runs, Env vieweR starts its agent in the kernel through the Jupyter extension, which asks once whether Env vieweR may access kernels. When off, use **Env vieweR: Attach to Session…**. Local kernels only: the kernel must inherit the VS Code environment (`envViewer.nativeRepl.injectProcessEnv`)."
+          "markdownDescription": "Show the variables of Jupyter kernels (notebooks and the Interactive Window) automatically. After a cell runs, Env vieweR starts its agent in the kernel through the Jupyter extension. The Jupyter extension asks you once if Env vieweR may access your kernels. If you turn this setting off, use **Env vieweR: Attach to Session…**. This works for local kernels only, because the kernel must inherit the VS Code environment (`envViewer.nativeRepl.injectProcessEnv`)."
         }
       }
     }

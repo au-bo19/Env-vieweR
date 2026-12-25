@@ -43,8 +43,8 @@ const grid = new Grid({
 watchTheme(() => grid.themeChanged());
 
 // view_stale: a status bar note with a Reopen button. Reopen reloads this document.
-// A sorted or filtered view shows "Data changed — Reapply" instead. Reapply opens the variable again
-// and applies the sort and filter again, with progress, then reloads this document.
+// A sorted or filtered view shows "Data changed: Reapply" instead. Reapply opens the variable again and applies the
+// sort and filter again, with progress, then reloads this document.
 let stale: StaleReason | null = null;
 let reapply = false;
 const staleBox = $('st-stale');
@@ -55,19 +55,19 @@ function showStale(reason: StaleReason, canReapply = false): void {
   reapply = canReapply && reason !== 'removed' && reason !== 'restarted';
   // After a restart, the status of the grid shows "Session restarted". The note contains the Reopen button.
   if (reason === 'restarted') grid.setRestarted();
-  $('stale-text').textContent = reason === 'removed' ? 'Variable removed' : reason === 'restarted' ? '' : reapply ? 'Data changed —' : 'Data changed';
+  $('stale-text').textContent = reason === 'removed' ? 'Variable removed' : reason === 'restarted' ? '' : reapply ? 'Data changed:' : 'Data changed';
   reopenBtn.textContent = reapply ? 'Reapply' : 'Reopen';
   reopenBtn.title = reapply ? 'Open the variable again and apply the sort and filter again' : 'Open the variable again';
   staleBox.title = reason === 'data_changed'
-    ? 'The variable now holds a different object; this tab shows the old one.'
+    ? 'The variable now holds another object. This tab shows the old one.'
     : reason === 'removed' ? 'The variable no longer exists in the session.'
       : reason === 'restarted' ? 'The session restarted. Reopen opens this variable in the new session.'
-        : 'The table changed shape; reopen it to see the new rows.';
+        : 'The table changed shape. Reopen it to see the new rows.';
   staleBox.classList.add('show');
 }
-// A page replied with STALE: the pages fail, so the note is at least "shape changed", but it never replaces
-// the more precise reason of the agent. (The grid replaced "Variable removed" when the pending tiles of a
-// sorted view failed after the view_stale event.)
+// A page replied with STALE: the pages fail, so the note says at least "shape changed". It never replaces the agent's
+// more precise reason. (The grid replaced "Variable removed" when the pending tiles of a sorted view failed after the
+// view_stale event.)
 grid.onStale = () => {
   if (stale === null || stale === 'data_changed') showStale('shape_changed', !!grid.ctl && (grid.ctl.applied.keys.length > 0 || grid.ctl.filtered));
 };
@@ -77,7 +77,7 @@ reopenBtn.addEventListener('click', () => {
   reopenBtn.disabled = true;
   $('stale-text').textContent = reapply ? 'Reapplying…' : 'Reopening…';
 });
-// The re-apply of the relay reports its steps (req REAPPLY_REQ).
+// The relay's re-apply reports its steps (req REAPPLY_REQ).
 rpc.onProgress = (req, done, total, phase) => {
   if (req === REAPPLY_REQ) {
     if (stale) $('stale-text').textContent = `${phase === 'sort' ? 'Sorting' : phase === 'filter' ? 'Filtering' : 'Reopening'}… (${done + 1} of ${total})`;

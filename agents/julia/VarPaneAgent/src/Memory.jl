@@ -1,9 +1,9 @@
 # The available memory and the budget.
 #
-# Sys.total_memory() applies cgroup limits, and Sys.free_memory() reads the cgroup on Linux. On Windows, the two
-# come from GlobalMemoryStatusEx and ignore Job Object limits, and free_memory gives only the physical memory,
-# not the commit. Thus, on Windows, this module adds the commit that is left and the limits of the job of the
-# process (QueryInformationJobObject(NULL): only the innermost job), minus the commit of the process.
+# Sys.total_memory() applies cgroup limits, and Sys.free_memory() reads the cgroup on Linux. On Windows, both come from
+# GlobalMemoryStatusEx and ignore Job Object limits, and free_memory gives only the physical memory, not the commit. So
+# on Windows, this module adds the commit that is left. It also adds the limits of the job of the process, minus the
+# commit of the process (QueryInformationJobObject(NULL) shows only the innermost job).
 #
 # Budget = available - reserve. Reserve = the larger of 1 GB and 10% of the RAM or of the limit. In Julia, the
 # reserve is the real protection: an allocation that fails inside the compiler or the collector ends the
@@ -67,22 +67,22 @@ end
 _mb(b::Real) = b >= 1e9 ? string(round(b / 1e9; digits=1), " GB") : string(max(1, round(Int, b / 1e6)), " MB")
 
 too_large_error(needed::Integer, available::Integer, verb::AbstractString) =
-    ProtoError("TOO_LARGE", "$verb needs about $(_mb(needed)); $(_mb(max(0, available))) is available.",
+    ProtoError("TOO_LARGE", "$verb needs about $(_mb(needed)), but only $(_mb(max(0, available))) is available.",
         Dict{String,Any}("needed_bytes" => Int(needed), "available_bytes" => Int(max(0, available))))
 
-"""TOO_LARGE after an allocation failed: the value of the budget was incorrect, so the reply gives none (the grid
-then shows "… needs more memory than is available.")."""
+"""TOO_LARGE after an allocation failed: the value of the budget was wrong, so the reply gives none (the grid then shows
+"… needs more memory than is available.")."""
 out_of_memory_error(needed::Integer, verb::AbstractString) =
-    ProtoError("TOO_LARGE", "$verb ran out of memory; it needs about $(_mb(needed)).", Dict{String,Any}("needed_bytes" => Int(needed)))
+    ProtoError("TOO_LARGE", "$verb ran out of memory. It needs about $(_mb(needed)).", Dict{String,Any}("needed_bytes" => Int(needed)))
 
 too_slow_error(ms::Real, verb::AbstractString) =
     ProtoError("TOO_SLOW", "$verb would take about $(max(1, round(Int, ms / 1000))) seconds.", Dict{String,Any}("estimated_ms" => round(Int, ms)))
 
 """
-Throws TOO_LARGE when `needed` bytes are more than the budget. Before the refusal, one full collection: the
-snapshots of an earlier job stay committed after the young collection that the worker runs (a collection during
-the job promotes them. Measured: 8-9 B/row at 30M rows), and the free memory counts them as used. This occurs
-only before a refusal, on the worker, while the session is idle.
+Throws TOO_LARGE when `needed` bytes are more than the budget. Before the refusal, it runs one full collection. The
+worker's young collection does not free the snapshots of an earlier job, because a collection during the job promotes
+them (measured: 8-9 B/row at 30M rows). The free memory still counts them as used. This happens only before a refusal,
+on the worker, while the session is idle.
 """
 function check_memory(needed::Integer, verb::AbstractString)
     b, _ = memory_budget()

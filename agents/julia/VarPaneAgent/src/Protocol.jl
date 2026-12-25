@@ -22,7 +22,7 @@ const MAX_FRAME_LEN = 64 * 1024 * 1024
 const MAX_HANDSHAKE_FRAME_LEN = 64 * 1024
 const PAYLOAD_ALIGN = 8
 
-"""An incorrect frame. `kind` is one of the kinds in protocol/framing.ts (FramingErrorKind)."""
+"""A bad frame. `kind` is one of the kinds in protocol/framing.ts (FramingErrorKind)."""
 struct FramingError <: Exception
     kind::String
     msg::String
@@ -79,9 +79,9 @@ function encode_frame(header, parts::Union{Tuple,AbstractVector{<:AbstractVector
 end
 
 """
-An incremental decoder: `feed!(d, bytes)` returns the complete frames. After a FramingError, the stream
-cannot be used. When an incorrect frame follows correct frames in one chunk, `feed!` returns the correct
-frames and throws at the next call. `d.error` holds the error immediately.
+An incremental decoder: `feed!(d, bytes)` returns the complete frames. After a FramingError, the stream cannot be used.
+When a wrong frame follows correct frames in one chunk, `feed!` returns the correct frames and throws at the next call.
+`d.error` holds the error immediately.
 """
 mutable struct FrameDecoder
     max_frame_len::Int
@@ -164,7 +164,7 @@ mutable struct Connection
     write_lock::ReentrantLock
 end
 
-"""Connects to the socket of the extension: a named pipe on Windows, a Unix socket in other systems."""
+"""Connects to the extension's socket: a named pipe on Windows, a Unix socket on other systems."""
 connect_agent(path::AbstractString) = Connection(Sockets.connect(path), FrameDecoder(MAX_HANDSHAKE_FRAME_LEN), Frame[], ReentrantLock())
 
 function send_frame(c::Connection, header, payload=UInt8[])

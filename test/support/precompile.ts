@@ -1,5 +1,5 @@
-// npm test, before the TypeScript tests: precompile the Julia agent into the scratch Env vieweR depot one time, so
-// that the test files (which run in parallel) never use their 60 s hook timeout to compile it. Without Julia, it does nothing.
+// npm test, before the TypeScript tests: precompile the Julia agent once, into the scratch Env vieweR depot. The test
+// files run in parallel, so they never spend their 60 s hook timeout on this. Without Julia, it does nothing.
 import { ensureJuliaAgent, findTestJulia } from './harness.ts';
 
 const j = findTestJulia();

@@ -1,9 +1,9 @@
-"""Linux and macOS: runs a program on a pseudo-terminal and operates it as a person at a terminal does.
+"""Linux and macOS: runs a program on a pseudo-terminal and drives it as a person at a terminal does.
 
 The equivalent of console.py (Windows), with the same commands and events, so that spawnConsole of
-test/support/harness.ts operates on all platforms. The REPL of Julia and _pyrepl of Python start only on a
-terminal: with piped stdin, `julia -i` evaluates stdin as a script and no REPL hooks run.
-Standard library only (pty, termios, fcntl, select).
+test/support/harness.ts works on all platforms. The REPL of Julia and _pyrepl of Python start only on a terminal: with
+piped stdin, `julia -i` evaluates stdin as a script and no REPL hooks run. Standard library only (pty, termios, fcntl,
+select).
 
 Usage: python pty.py '<json argv>'          (the program gets the environment)
 Commands, one JSON object on each line of stdin:
@@ -13,8 +13,8 @@ Commands, one JSON object on each line of stdin:
   {"exit": true, "ms": 10000}      waits for the program to stop (kills it after ms)
 Events, one JSON object on each line of stdout: started, typed, waited {found}, screen, exited, error.
 
-"The screen" is all the text that the program wrote, without terminal escape sequences and with carriage
-returns applied. It is not a terminal emulator, but it is sufficient to wait for prompts and printed text.
+"The screen" is all the text that the program wrote, without terminal escape sequences and with carriage returns
+applied. It is not a terminal emulator, but it is enough to wait for prompts and printed text.
 """
 
 import fcntl

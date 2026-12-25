@@ -23,8 +23,8 @@ describe('selection and copy', () => {
   test('copies up to 100,000 cells; larger ones are refused with a plain sentence', () => {
     assert.equal(copyRefusal({ r0: 0, r1: 99_999, c0: 0, c1: 0 }), null);
     assert.equal(copyRefusal({ r0: 0, r1: 9_999, c0: 0, c1: 9 }), null);
-    assert.equal(copyRefusal({ r0: 0, r1: 100_000, c0: 0, c1: 0 }), 'Copy is limited to 100,000 cells; the selection has 100,001.');
-    assert.equal(copyRefusal({ r0: 0, r1: 29_999_999, c0: 0, c1: 29 }), 'Copy is limited to 100,000 cells; the selection has 900,000,000.');
+    assert.equal(copyRefusal({ r0: 0, r1: 100_000, c0: 0, c1: 0 }), 'Copy is limited to 100,000 cells. The selection has 100,001.');
+    assert.equal(copyRefusal({ r0: 0, r1: 29_999_999, c0: 0, c1: 29 }), 'Copy is limited to 100,000 cells. The selection has 900,000,000.');
   });
 
   test('TSV fields with tabs, newlines and quotes are quoted the way spreadsheets read them', () => {

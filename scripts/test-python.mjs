@@ -1,7 +1,7 @@
 // Runs the tests of the Python agent (stdlib unittest) on each supported Python on this computer.
 // Usage: node scripts/test-python.mjs [python-executable ...]
-// Without arguments: 3.9–3.14 through `uv python find`, the 32-bit 3.13 on Windows if it is available,
-// and each scratch venv in .venvs/ (pandas, polars, numpy, pyarrow, DuckDB; refer to scripts/py-venvs.mjs).
+// Without arguments: 3.9 to 3.14 through `uv python find`, the 32-bit 3.13 on Windows if it is available, and each
+// scratch venv in .venvs/ (pandas, polars, numpy, pyarrow, DuckDB). See scripts/py-venvs.mjs.
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -39,7 +39,7 @@ if (pythons.length === 0) {
 const failures = [];
 for (const py of pythons) {
   const ver = spawnSync(py, ['-c', 'import platform,struct,importlib.util as u,importlib as i;print(platform.python_version(), 8*struct.calcsize("P"), "bit", *[m+" "+i.import_module(m).__version__ for m in ("pandas","polars","numpy","pyarrow","duckdb") if u.find_spec(m)])'], { encoding: 'utf8' }).stdout.trim();
-  // -I: isolated mode, thus the PYTHONPATH, site-packages and sitecustomize of the user do not go into the tests.
+  // -I: isolated mode, so the PYTHONPATH, site-packages and sitecustomize of the user do not go into the tests.
   const r = spawnSync(py, ['-I', '-m', 'unittest', 'discover', '-s', path.join(root, 'agents', 'python', 'tests')], { cwd: root, encoding: 'utf8', timeout: 600000 });
   const summary = (r.stderr || '').trim().split('\n').slice(-3).join(' ').replace(/-+/g, '').trim();
   console.log(`${r.status === 0 ? 'PASS' : 'FAIL'} Python ${ver}: ${summary}`);

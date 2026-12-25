@@ -1,13 +1,13 @@
 """estimate_size: the deep size of a value, only on request, as a job that can be cancelled.
 
 Known types report their own values, which never run user code:
-- numpy arrays: nbytes, and the str and bytes objects of object arrays;
-- pandas: memory_usage(deep=True) (one call that cannot be stopped. A late result is discarded);
+- numpy arrays: nbytes, and the str and bytes objects of object arrays.
+- pandas: memory_usage(deep=True) (one call that cannot be stopped. A late result is discarded).
 - polars: estimated_size(). pyarrow: nbytes.
-For other values, the function walks the object: sys.getsizeof of containers (list, tuple, dict, set,
-frozenset) and their items, with cycle detection, in chunks that check for a cancel. Objects of other types
-count only their own getsizeof (`is_lower_bound`), so no __sizeof__ or iteration of the user runs, except
-the calls that getsizeof itself makes for builtin types.
+For other values, the function walks the object. It adds up sys.getsizeof of containers (list, tuple, dict, set,
+frozenset) and their items, with cycle detection, in chunks that check for a cancel. Objects of other types count only
+their own getsizeof (`is_lower_bound`). So no user __sizeof__ or iteration runs, except the calls that getsizeof itself
+makes for builtin types.
 """
 from __future__ import annotations
 

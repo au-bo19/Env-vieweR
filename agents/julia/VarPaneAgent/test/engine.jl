@@ -1,7 +1,7 @@
-# Engine tests: the sort, filter, search and profile engine against a simple reference (the sort of Julia with an
-# `lt` over (class rank, value, row)), seeded property tests, the allocations of the lean paths (approximately
-# 7 B/row for a sort, nothing for each bucket), the jobs (versions, revert, TOO_SLOW and its confirmation,
-# TOO_LARGE, pauses at busy events), and the cooperative mode (-t 1) in a child process. The conformance cases
+# Engine tests. They compare the sort, filter, search and profile engine with a simple reference (the sort of Julia with
+# an `lt` over (class rank, value, row)) and run seeded property tests. They check the allocations of the lean paths
+# (about 7 B/row for a sort, nothing for each bucket) and the jobs (versions, revert, TOO_SLOW and its confirmation,
+# TOO_LARGE, pauses at busy events). They also run the cooperative mode (-t 1) in a child process. The conformance cases
 # (protocol/conformance/session) cover the exact behavior on `sf`. Package columns are in adapters.jl.
 using Dates, Random
 const E = VarPaneAgent
@@ -42,7 +42,7 @@ const VOCAB = ["", "a", "a\0", "a\0\0", "ab", "abc", "abcdefgh", "abcdefgh\0", "
     "https://example.com/items/shared/long/path/1\0", "https://example.com/items/shared/long/path/2",
     "prefix_shared_" * "x"^40, "prefix_shared_" * "x"^41, "prefix_shared_" * "x"^40 * "y"]
 
-"""A seeded random table as a NamedTuple of vectors (the adapter of the agent opens it)."""
+"""A seeded random table as a NamedTuple of vectors (the agent's adapter opens it)."""
 function rand_table(rng, n::Int; nstr::Int=length(VOCAB))
     f = Union{Missing,Float64}[(k = rand(rng, 1:20); k == 1 ? missing : k == 2 ? NaN : k == 3 ? -0.0 : k == 4 ? 0.0 :
         k == 5 ? Inf : k == 6 ? -Inf : round(randn(rng) * 10; digits=1)) for _ in 1:n]
@@ -58,7 +58,7 @@ function rand_table(rng, n::Int; nstr::Int=length(VOCAB))
     (f=f, i=i, u=u, s=s, b=b, d=d, g=g, s2=s2, f32=f32)
 end
 
-# ---- operate the Service ----------------------------------------------------------------------------
+# ---- drive the Service ----------------------------------------------------------------------------
 
 const NS6 = Dict{Symbol,Any}()
 const S6 = E.Service(NS6)
@@ -132,8 +132,8 @@ end
         @test E.skey_at("abcdefghij", 0) == 0x6162636465666768
         @test E.skey_at("abcdefghij", 8) == 0x696a000000000000
         @test E.skey_at("ab", 8) == 0
-        # sortperm!(…; scratch) also exists in the minimum version (examined on 1.10.14 and 1.13). It is not
-        # documented, so the fallback (plain sortperm!) stays.
+        # sortperm!(…; scratch) also exists in the minimum version (checked on 1.10.14 and 1.13). It is not documented,
+        # so the fallback (plain sortperm!) stays.
         @test E.HAS_SCRATCH
         let k = rand(UInt64, 1000), p = Vector{Int32}(undef, 1000)
             E._sortperm_scratch!(p, k, similar(p))
@@ -201,7 +201,7 @@ end
             @test visible6(vid) == ref_order(cols, ks)
         end
         delete!(NS6, :tw)
-        # 3M rows: seconds now, minutes before the correction. The test examines adjacent pairs, not the reference
+        # 3M rows: seconds now, minutes before the correction. The test checks adjacent pairs, not the reference
         n = 3_000_000
         w3 = String[words[1 + (k * 7919) % 7] for k in 1:n]
         b3 = Bool[isodd(k * 31 ÷ 7) for k in 1:n]
@@ -231,7 +231,7 @@ end
                 rows = mask === nothing ? (1:n) : findall(mask)
                 want = ref_order(cols, ks, rows)
                 if fs === nothing
-                    # permitted only when the first key has too many ties
+                    # allowed only when the first key has too many ties
                     @test count(r -> rclass(cols[ks[1][1]][r]) == rclass(cols[ks[1][1]][want[1]]) &&
                         isequal(cols[ks[1][1]][r], cols[ks[1][1]][want[1]]), rows) > 0
                 else
@@ -242,9 +242,9 @@ end
     end
 
     @testset "top-k with heavy ties: one key, identical tied values" begin
-        # More rows tie at the k-th key than MAX_CANDIDATES: with one key and the same tied values, the first
-        # screen is the rows below it and the first tied rows in row order. Strings that are equal only up to NULs
-        # at the end ("w", "w\0") or that are longer than the 8 bytes of the key are not the same: nothing.
+        # More rows tie at the k-th key than MAX_CANDIDATES. With one key and the same tied values, the first screen is
+        # the rows below it, then the first tied rows in row order. The result is nothing for strings that differ in
+        # NULs at the end ("w", "w\0") or that are longer than the 8 bytes of the key, because they are not the same.
         rng = Xoshiro(29)
         n = 200_000
         ints = Union{Missing,Int64}[rand(rng, 1:50) == 1 ? missing : rand(rng, 0:3) for _ in 1:n]
@@ -773,7 +773,7 @@ end
         @test sort6(vid, [(1, false, true)]) == (:error, "TOO_SLOW")
         @test sort6(vid, [(1, true, true)]) == (:error, "TOO_SLOW")   # a different request
         @test sort6(vid, [(1, true, true)]) isa Dict                  # the same request confirms
-        @test sort6(vid, [(1, false, true)]) == (:error, "TOO_SLOW")  # each confirmation applies one time
+        @test sort6(vid, [(1, false, true)]) == (:error, "TOO_SLOW")  # each confirmation applies once
         E.reset_rates!()
         @test sort6(vid, [(1, false, true)]) isa Dict
         # the calibration: the first sort over 4M rows measures 1M rows of its own snapshot
@@ -797,7 +797,7 @@ end
         ctx = E.ReqCtx(1)
         E.finish_view_job!(S6.views.views[vid], j, ctx, nothing, OutOfMemoryError(), 10^9, "Sorting")
         @test ctx.replies[1][2].code == "TOO_LARGE"
-        # the value of the budget was incorrect: no available_bytes (the grid shows "needs more memory than is available")
+        # the value of the budget was wrong: no available_bytes (the grid shows "needs more memory than is available")
         @test ctx.replies[1][2].detail == Dict{String,Any}("needed_bytes" => 10^9)
         @test state6(vid) === st
         # the two settings

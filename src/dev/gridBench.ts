@@ -1,7 +1,7 @@
 /**
- * The grid benchmark driver in the extension host. It starts a mock agent, opens its `big` table in a real
- * table viewer tab, runs the scripted benchmark of the webview (webview/grid/bench.ts) and collects the
- * results. The integration check (short plan) and `npm run bench:grid` (full plan) use it.
+ * The grid benchmark driver in the extension host. It starts a mock agent, opens its `big` table in a real table viewer
+ * tab, runs the webview's scripted benchmark (webview/grid/bench.ts) and collects the results. The integration check
+ * (short plan) and `npm run bench:grid` (full plan) use it.
  */
 import type { VarInfo } from '../../protocol/types.ts';
 import type { BenchPlan, GridSnapshot } from '../../webview/shared/messages.ts';

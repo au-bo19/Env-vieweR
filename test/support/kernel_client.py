@@ -2,24 +2,24 @@
 .venvs/py314-kernel and .venvs/py39-kernel have it).
 
 Kernels start without a kernelspec, with all Jupyter directories below .cache/jupyter:
-- Python: `<python> -m ipykernel_launcher -f <file>`;
+- Python: `<python> -m ipykernel_launcher -f <file>`.
 - Julia: `julia -i --color=yes -e "import IJulia; IJulia.run_kernel()" <file>`, the kernelspec argv of IJulia,
   on the scratch depot and the `varpane-kernel` environment.
 
-The client sends code in the same way as `executeCode` of the Jupyter extension (api=True: silent=False,
-store_history=False), or as a notebook runs a cell (api=False: store_history=True). It records each IOPub
-message with its parent, so that tests can make sure that the requests of Env vieweR cause no output.
+The client sends code the way `executeCode` of the Jupyter extension (api=True: silent=False, store_history=False), or
+as a notebook runs a cell (api=False: store_history=True). It records each IOPub message with its parent, so that tests
+can make sure that the requests of Env vieweR cause no output.
 
 Two ways to use it:
-- imported (agents/python/tests/test_kernel_faults.py): `KernelSession`;
+- imported (agents/python/tests/test_kernel_faults.py): `KernelSession`.
 - as a process (the TypeScript tests and the nb integration suite): `python kernel_client.py serve`
   reads one JSON command on each line of stdin and replies with JSON lines on stdout:
     {"cmd": "start", "lang": "python"|"julia", "env": {...}, "python": exe, "julia_args": [...]}  -> started
     {"cmd": "run", "id": "a", "code": "...", "api": true, "wait": true}                          -> ran (or sent, then ran)
     {"cmd": "interrupt"}  -> interrupted      {"cmd": "restart"} -> restarted
-    {"cmd": "iopub"}      -> iopub (all messages until now)       {"cmd": "shutdown"} -> exited
-  `python kernel_client.py snippet python|julia <link>` prints the injection snippet of the bridge, made
-  in the same way as src/jupyter/snippets.ts makes it (a TypeScript test compares the two).
+    {"cmd": "iopub"}      -> iopub (all messages so far)       {"cmd": "shutdown"} -> exited
+  `python kernel_client.py snippet python|julia <link>` prints the injection snippet of the bridge, made the way
+  src/jupyter/snippets.ts makes it (a TypeScript test compares the two).
 """
 from __future__ import annotations
 
@@ -81,8 +81,8 @@ _BINDIRS: Dict[str, str] = {}
 
 def julia_bindir(julia: str = "julia") -> str:
     if julia not in _BINDIRS:
-        # stdin=DEVNULL: on Windows, a child that gets stdin duplicates its handle, which blocks while the reader
-        # thread of the `serve` loop has a read that waits on it.
+        # stdin=DEVNULL: on Windows, a child that gets stdin duplicates its handle. That blocks while the reader thread
+        # of the `serve` loop waits in a read on it.
         r = subprocess.run([julia, "--startup-file=no", "-e", "print(Sys.BINDIR)"], capture_output=True, text=True,
                            stdin=subprocess.DEVNULL, env={**os.environ, "JULIA_LOAD_PATH": "@stdlib"}, timeout=120)
         _BINDIRS[julia] = r.stdout.strip()

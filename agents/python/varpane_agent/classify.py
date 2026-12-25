@@ -1,9 +1,8 @@
 """The kind of a value, found only from `type(obj).__mro__` (safety rules 3 and 4).
 
-This module never uses: isinstance() (it can call a `__class__` property of the user), hasattr() or getattr()
-on instances, len() on unknown types, repr() or str() of unknown types, or properties. The lengths of
-builtin containers go through the slot of the base class (`list.__len__(obj)`), so the module never calls
-a subclass that overrides `__len__`.
+This module never uses isinstance(), because it can call a user's `__class__` property. It also never uses hasattr() or
+getattr() on instances, len(), repr() or str() on unknown types, or properties. The lengths of builtin containers go
+through the slot of the base class (`list.__len__(obj)`), so the module never calls a subclass that overrides `__len__`.
 """
 
 from __future__ import annotations
@@ -27,7 +26,7 @@ _BUILTIN_BASES: Dict[type, str] = {
     type: "class",
 }
 
-# Value types of the standard library, by qualified name (their modules can be not imported).
+# Value types of the standard library, by qualified name (the session may not have imported their modules).
 _NAMED_BASES: Dict[str, str] = {
     "datetime.datetime": "datetime", "datetime.date": "date", "datetime.time": "time",
     "datetime.timedelta": "timedelta", "decimal.Decimal": "decimal", "fractions.Fraction": "fraction",
@@ -158,7 +157,7 @@ def safe_len(obj: Any, ti: TypeInfo) -> Optional[int]:
 
 
 def instance_dict(obj: Any) -> Optional[dict]:
-    """The instance __dict__, only through the descriptor of CPython (never a property of the user)."""
+    """The instance __dict__, only through the descriptor of CPython (never a user property)."""
     tp = type(obj)
     try:
         mro = type.__dict__["__mro__"].__get__(tp)

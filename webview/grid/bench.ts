@@ -1,13 +1,13 @@
 /**
- * The scripted grid benchmark, which runs in the real webview (npm run bench:grid, and a short version in
- * npm run integration). It operates the grid through its real input paths (wheel events, thumb drags,
- * jumps), records each frame, and reports for each benchmark phase:
- * - the frame intervals and the dropped frames (interval > 1.5 × the baseline interval), and the missed
- *   60 fps frames (interval > 25 ms);
- * - the draw times;
- * - the frames with placeholders, in two groups: permitted frames (the frames after a jump until the screen
- *   is full, the frames during a thumb drag, the frames while the session is busy) and violations (all other
- *   frames, for example at wheel speed);
+ * The scripted grid benchmark, which runs in the real webview (npm run bench:grid, and a short version in npm run
+ * integration). It drives the grid through its real input paths (wheel events, thumb drags, jumps), records each frame,
+ * and reports for each benchmark phase:
+ * - the frame intervals and the dropped frames (interval > 1.5 × the baseline interval), and the missed 60 fps frames
+ *   (interval > 25 ms).
+ * - the draw times.
+ * - the frames with placeholders, in two groups: allowed frames (the frames after a jump until the screen is full, the
+ *   frames during a thumb drag, the frames while the session is busy) and violations (all other frames, for example at
+ *   wheel speed).
  * - the fill times after jumps, and the JS heap and the tile cache over time.
  */
 import type { BenchPhaseName, BenchPlan } from '../shared/messages.ts';
@@ -30,7 +30,7 @@ interface Ctx {
   ts: number;
   dt: number;
   stats: PhaseStats;
-  /** Placeholders are permitted until the screen is full after a jump. */
+  /** Placeholders are allowed until the screen is full after a jump. */
   jump(row: number): void;
   jumpPending: boolean;
   rand(): number;

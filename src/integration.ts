@@ -140,8 +140,8 @@ async function gridSmoke(api: VarPaneApi, res: Record<string, unknown>, check: (
     check('table viewer opens big (30M × 30) and paints the first rows', t.first.nrows === 30_000_000 && t.first.ncols === 30 && t.first.sample[0]?.[0] === '0',
       { openToFirstPaintMs: t.openToFirstPaintMs, sample: t.first.sample[0] });
 
-    // The text of the selected cell must stay readable: select a cell and compare its pixels, with and
-    // without focus, in the default dark theme, the light theme and the two high-contrast themes.
+    // The text of the selected cell must stay readable. Select a cell and compare its pixels, with and without focus,
+    // in the default dark theme, the light theme and the two high-contrast themes.
     const wb = vscode.workspace.getConfiguration('workbench');
     const theme0 = wb.inspect<string>('colorTheme')?.globalValue;
     const sel: Record<string, unknown> = {};
@@ -224,9 +224,9 @@ async function runJlGridSuite(api: VarPaneApi, outPath: string): Promise<void> {
 }
 
 /**
- * npm run bench:sort: the time from a header click to the first sorted screen, on the 30M × 20 reference
- * tables (pandas 3 with Arrow strings, polars, pandas with object strings, a Julia DataFrame). One table
- * set at a time. Each part gives its report, also if the other part fails.
+ * npm run bench:sort: the time from a header click to the first sorted screen, on the 30M × 20 reference tables (pandas
+ * 3 with Arrow strings, polars, pandas with object strings, a Julia DataFrame). One table set at a time. Each part
+ * gives its report, even if the other part fails.
  */
 async function runSortBenchSuite(api: VarPaneApi, outPath: string): Promise<void> {
   const res: Record<string, unknown> = { vscode: vscode.version, platform: process.platform, startedAt: new Date().toISOString() };
@@ -340,8 +340,8 @@ async function runJlOnly(api: VarPaneApi, outPath: string): Promise<void> {
 }
 
 /**
- * The notebook suite (npm run integration -- --suite nb): notebooks through the copied Jupyter and Python
- * extensions, the Interactive Window, a Julia REPL, a Python terminal, and an IJulia kernel that the suite operates directly.
+ * The notebook suite (npm run integration -- --suite nb): notebooks through the copied Jupyter and Python extensions,
+ * the Interactive Window, a Julia REPL, a Python terminal, and an IJulia kernel that the suite drives directly.
  */
 async function runNbSuite(api: VarPaneApi, outPath: string): Promise<void> {
   const res: Record<string, unknown> = { vscode: vscode.version, platform: process.platform, electronNode: process.versions.node, startedAt: new Date().toISOString() };

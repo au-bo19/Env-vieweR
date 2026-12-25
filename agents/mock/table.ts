@@ -1,6 +1,6 @@
 /**
- * Deterministic mock tables: each cell is a pure function of (row, column). Thus all pages at all offsets
- * have the same cost, and the conformance cases can give exact values.
+ * Deterministic mock tables: each cell is a pure function of (row, column). So all pages at all offsets have the same
+ * cost, and the conformance cases can give exact values.
  */
 import type { ColumnInfo, PageHeader } from '../../protocol/types.ts';
 import { PageBuilder } from '../../protocol/page.ts';
@@ -25,12 +25,12 @@ export const CATEGORY_DICT_VERSION = 1;
 const TZ = 'America/New_York';
 
 export type ColKind = 'id' | 'f64' | 'str_hi' | 'i64' | 'dt_tz' | 'cat' | 'bool' | 'i64_null' | 'date' | 'str_lo' | 'i32'
-  // The `sf` fixture (for sorts and filters). Refer to SF below.
+  // The `sf` fixture (for sorts and filters). See SF below.
   | 'f64n' | 'i64x' | 'i32n' | 'str_sf' | 'str_lo2' | 'cat2' | 'g10' | 'obj';
 /** The column kinds after the id column, repeated. */
 export const CYCLE: readonly ColKind[] = ['f64', 'str_hi', 'i64', 'dt_tz', 'cat', 'bool', 'i64_null', 'date', 'str_lo', 'i32'];
 
-/** `sf`: the levels of its categorical, intentionally not in alphabetical order. */
+/** `sf`: the levels of its categorical, on purpose not in alphabetical order. */
 export const CATEGORIES_SF = ['low', 'medium', 'high', 'critical'];
 /** `sf`: the strings with few distinct values (with case pairs). */
 export const WORDS_LO_SF = ['pear', 'apple', 'fig', 'kiwi', 'Apple', 'banana'];
@@ -84,9 +84,9 @@ const SYL_BYTES = SYL.map((s) => new TextEncoder().encode(s));
 const sylScratch = new Int32Array(6);
 
 /**
- * A str_hi cell without the cell string (for the sort keys of the mock): its UTF-8 bytes [offset, offset + 8)
- * as two big-endian words in out[0] (hi) and out[1] (lo), with zero padding after the end, and its byte length
- * in out[2]. The caller must find missing cells.
+ * A str_hi cell without the cell string (for the mock's sort keys). Its UTF-8 bytes [offset, offset + 8) go as two
+ * big-endian words into out[0] (hi) and out[1] (lo), with zero padding after the end. Its byte length goes into out[2].
+ * The caller must find missing cells.
  */
 export function hiPrefix(r: number, c: number, out: Uint32Array, offset = 0): void {
   let x = mix(r, c);

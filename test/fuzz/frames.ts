@@ -83,11 +83,11 @@ function jsonObject(r: Rng, depth: number): string {
     const key = r.chance(0.7) ? JSON.stringify(r.pick(KEYS)) : jsonString(r, 8);
     items.push(`${ws(r)}${key}${ws(r)}:${ws(r)}${jsonValue(r, depth)}${ws(r)}`);
   }
-  if (n > 0 && r.chance(0.05)) items.push(items[0]!); // a key two times
+  if (n > 0 && r.chance(0.05)) items.push(items[0]!); // a key twice
   return `{${items.join(',')}}`;
 }
 
-/** Breaks valid JSON text in one of the ways that the protocol does not permit. */
+/** Breaks valid JSON text in one of the ways that the protocol does not allow. */
 function breakJson(r: Rng, t: string): string {
   switch (r.int(14)) {
     case 0: return t.replace(/}$/, ',}');
@@ -107,7 +107,10 @@ function breakJson(r: Rng, t: string): string {
   }
 }
 
-/** Headers outside the limits of the protocol ("Header limits" in the README): added seldom, identified by openFeatures(). */
+/**
+ * Headers outside the limits of the protocol ("Header limits" in the README): added rarely, identified by
+ * openFeatures().
+ */
 function openCase(r: Rng): string {
   switch (r.int(3)) {
     case 0: return `{"s":"a${r.pick(['\\ud800', '\\udc00', '\\ud83d x', '\\ude00\\ud83d'])}b"}`;
@@ -247,7 +250,7 @@ export function chunkPlans(len: number): (number | 'random')[] {
   return len <= 4096 ? [0, 1, 7, 'random'] : [0, 7, 'random'];
 }
 
-/** Decodes `bytes` one time with the chunk plan `plan`. Returns the canonical result. */
+/** Decodes `bytes` once with the chunk plan `plan`. Returns the canonical result. */
 function decodeOnce(bytes: Uint8Array, max: number, plan: number | 'random', id: number): string {
   const d = new FrameDecoder(max);
   const parts: string[] = [];
@@ -277,7 +280,7 @@ export interface Outcome {
   problem?: string;
 }
 
-/** The result of the TypeScript decoder for one input, examined across the chunk plans. */
+/** The result of the TypeScript decoder for one input, checked across the chunk plans. */
 export function decodeTs(inp: FrameInput): Outcome {
   const bytes = new Uint8Array(Buffer.from(inp.hex, 'hex'));
   let first: string | undefined;
@@ -297,12 +300,12 @@ export function decodeTs(inp: FrameInput): Outcome {
 /**
  * An error in JSON.parse of V8, which this fuzz test found: an object key of one character, written as an
  * escape ("A", "\n", " "), can come back as a backslash. Values and longer keys are correct.
- * - In standalone Node 24.21 (V8 13.6): after JSON.parse reads the key "\\", such keys come back incorrect for
- *   the remaining life of the process.
- * - A second form occurs without that trigger, also in the runtime of VS Code (Electron 42.8.1, Node 24.18.1,
- *   V8 14.8): after many parses, the same header of 19,137 characters, parsed two times in one process, gave
- *   the key " " one time as a backslash and one time correctly. Thus the fuzz test cannot know when it
- *   occurs, and openFeatures() counts each input with such a key, on all Node versions.
+ * - In standalone Node 24.21 (V8 13.6): after JSON.parse reads the key "\\", such keys come back wrong for the rest of
+ *   the life of the process.
+ * - A second form happens without that trigger, even in the runtime of VS Code (Electron 42.8.1, Node 24.18.1, V8
+ *   14.8): after many parses, the same header of 19,137 characters, parsed twice in one process, gave the key " " once
+ *   as a backslash and once correctly. So the fuzz test cannot know when it happens, and openFeatures() counts each
+ *   input with such a key, on all Node versions.
  * No agent sends such a key: each key that an agent writes is a protocol name of more than one ASCII letter,
  * and no user value becomes a key.
  */
@@ -336,9 +339,9 @@ export function hasLoneSurrogateEscape(s: string): boolean {
 }
 
 /**
- * The differences that the protocol permits ("Header limits" in protocol/README.md): a receiver can refuse or
- * read a header outside the limits, so disagreements on such inputs are counted, not failed. Also the Node error
- * above, when the Node that runs the fuzz test has it. `latin1` is the input, read byte by byte.
+ * The differences that the protocol allows ("Header limits" in protocol/README.md): a receiver can refuse or read a
+ * header outside the limits, so disagreements on such inputs are counted, not failed. Also the Node error above, when
+ * the Node that runs the fuzz test has it. `latin1` is the input, read byte by byte.
  */
 export function openFeatures(latin1: string): string[] {
   const f: string[] = [];

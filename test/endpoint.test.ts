@@ -1,4 +1,4 @@
-// The socket path and the token stay the same for a workspace after reloads, unless a different window already serves them.
+// The socket path and the token stay the same for a workspace after reloads, unless another window already serves them.
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chooseEndpoint, isServed } from '../src/ipc/endpoint.ts';

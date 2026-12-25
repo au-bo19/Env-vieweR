@@ -2,9 +2,9 @@
 // Usage: node scripts/test-julia.mjs [julia-executable-or-channel ...]   for example +1.10 +release, or the path
 // to a julia.exe (for example, the portable 1.10 in .cache/julia-1.10)
 //
-// The depot list is the scratch depot and the bundled depots of the Julia installation (for the stdlib caches),
-// thus the script does not read or write ~/.julia. A registry update of Pkg can write there.
-// When the scratch test environment exists (npm run jl:env), the adapter tests also run in it.
+// The depot list is the scratch depot and the bundled depots of the Julia installation (for the stdlib caches), so the
+// script does not read or write ~/.julia. A registry update of Pkg can write there. When the scratch test environment
+// exists (npm run jl:env), the adapter tests also run in it.
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';

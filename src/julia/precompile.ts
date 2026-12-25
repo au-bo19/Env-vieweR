@@ -20,9 +20,9 @@ export interface JuliaInfo {
 
 /** The version and the Sys.BINDIR of a Julia executable, or undefined when it does not run. */
 /**
- * The `julia.executablePath` that the extension can run (Workspace Trust). In Restricted Mode (an
- * untrusted workspace), only the setting of the user applies: the .vscode/settings.json of a folder must
- * not select a program for the extension to start. `effective` is the value with all scopes applied.
+ * The `julia.executablePath` that the extension can run (Workspace Trust). In Restricted Mode (an untrusted workspace),
+ * only the user's setting applies: the .vscode/settings.json of a folder must not choose a program for the extension to
+ * start. `effective` is the value with all scopes applied.
  */
 export function juliaPathSetting(inspected: { globalValue?: string } | undefined, trusted: boolean, effective: string | undefined): string | undefined {
   return trusted ? effective : inspected?.globalValue;
@@ -93,15 +93,14 @@ const MARKER = /^varpane-(.+?-[0-9a-f]{10})-(.+)\.ok$/;
 export const STALE_TEMP_MS = 60 * 60 * 1000;
 
 /**
- * Removes old files from the depot of Env vieweR at activation. Julia names the cache of a package
- * after the package and the compile flags, not after its version. Thus a new agent version replaces the
- * old cache, and Julia itself keeps a maximum of 10 caches for each package. These files increase in number:
- * - the markers of old agent versions. The function keeps the marker of the current version and the newest
- *   other marker (the previous version, which a different window can still run). It removes all others.
- * - `jl_*` files in `compiled/v*\/VarPaneAgent`: a replaced cache that Windows kept locked (approximately
- *   25 MB each), or a temporary file of a compilation that stopped. The function removes only the files that are
- *   older than one hour, because a running compilation writes the same names. A file in use cannot be
- *   removed. It stays until the next time.
+ * Removes old files from the depot of Env vieweR at activation. Julia names the cache of a package after the package
+ * and the compile flags, not after its version. So a new agent version replaces the old cache, and Julia itself keeps a
+ * maximum of 10 caches for each package. These files increase in number:
+ * - the markers of old agent versions. The function keeps the marker of the current version and the newest other marker
+ *   (the previous version, which another window can still run). It removes all others.
+ * - `jl_*` files in `compiled/v*\/VarPaneAgent`: a replaced cache that Windows kept locked (about 25 MB each), or a
+ *   temporary file of a compilation that stopped. The function removes only the files that are older than one hour,
+ *   because a running compilation writes the same names. A file in use cannot be removed. It stays until the next time.
  * This function never throws. It returns the paths that it removed.
  */
 export function pruneDepot(depot: string, currentAgentVersion: string, now = Date.now()): string[] {
@@ -155,8 +154,8 @@ export function pruneDepot(depot: string, currentAgentVersion: string, now = Dat
 }
 
 /**
- * The version of the agent from Project.toml and a hash of its sources. Thus the extension precompiles a
- * changed agent again, also when the version did not change (development builds).
+ * The agent's version from Project.toml and a hash of its sources. So the extension precompiles a changed agent again,
+ * even when the version did not change (development builds).
  */
 export function agentVersion(agentsDir: string): string {
   const pkg = path.join(agentsDir, 'julia', 'VarPaneAgent');

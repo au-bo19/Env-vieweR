@@ -164,7 +164,7 @@ describe('filter model', () => {
       assert.equal(seconds(wall(x)) - seconds(wall(x - 1)) - 1, move, `${tz}: the test has the correct instant`);
       const rows: { u: number; w: string }[] = [];
       for (let u = x - 50 * 3600; u <= x + 50 * 3600; u += 300) for (const v of [u - 1, u]) rows.push({ u: v, w: wall(v) });
-      // Wall times that occur two times: the matches have a hole, and the range contains it.
+      // Wall times that occur twice: the matches have a hole, and the range contains it.
       const twiceFrom = wall(x), twiceTo = wall(x - 1);
       const check = (typed: string, isMax: boolean, matches: (w: string) => boolean) => {
         const bound = Number(parseBound(info, typed, isMax));
@@ -189,7 +189,7 @@ describe('filter model', () => {
         check(day, true, (w) => w.slice(0, 10) <= day);
       }
     }
-    // A time in a gap, to the unit of the column.
+    // A time in a gap, to the column's unit.
     const ny = COLS[4]!;
     const gap = BigInt(Date.UTC(2024, 2, 10, 7)) * 1_000_000n;
     assert.equal(parseBound(ny, '2024-03-10 02:30'), String(gap));
@@ -438,7 +438,7 @@ describe('view controller', () => {
     ctl.sort([K(0)]);
     sent[0]!.reject(Object.assign(new Error('x'), { code: 'TOO_LARGE' as const, detail: { needed_bytes: 480e6, available_bytes: 300e6 } }));
     await flush();
-    assert.equal(ctl.errorText(), 'Sorting needs about 480 MB; 300 MB is available.');
+    assert.equal(ctl.errorText(), 'Sorting needs about 480 MB, but only 300 MB is available.');
     tick(11_000);
     assert.equal(ctl.errorText(), null);
     assert.equal(errorSentence('filter', 'BAD_REQUEST', 'Invalid regular expression: missing )'), 'Invalid regular expression: missing ).');

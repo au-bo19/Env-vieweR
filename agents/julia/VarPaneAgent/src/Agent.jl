@@ -1,11 +1,11 @@
-# The agent: the connection, the new connection with backoff, the io and worker tasks, and events.
+# The agent: the connection, the reconnect with backoff, the io and worker tasks, and events.
 #
 # - varpane-io: on the :default pool when the REPL thread is not in it, else @async. Connects, sends hello,
 #   reads frames. Replies to `cancel` immediately, and with `BUSY` immediately when the busy flag is set. Puts
 #   all other requests on the Channel of the worker. Never touches user objects.
-# - varpane-worker: @async from start(), on the thread of the REPL. Runs the requests one at a time (through
-#   invokelatest), sends events, and checks views at idle events. Julia tasks on one thread are cooperative,
-#   so the worker runs only while the REPL is idle or user code yields, and it checks the busy flag first.
+# - varpane-worker: @async from start(), on the REPL thread. Runs the requests one at a time (through invokelatest),
+#   sends events, and checks views at idle events. Julia tasks on one thread are cooperative, so the worker runs only
+#   while the REPL is idle or user code yields. It checks the busy flag first.
 # - Jobs (Jobs.jl, Views.jl): sorts, filters and profiles run on :default threads over snapshots that the
 #   worker took while the session was idle. The request stays in progress (the handler returned DEFERRED),
 #   and the job replies to it. The worker makes the pages that waited for a job (`later`) when the session is
@@ -86,7 +86,7 @@ function connect_once(a::Agent)
         Protocol.recv_frame(conn).header
     catch err
         close(conn)
-        log_info("handshake failed ($(typeof(err))); a wrong token or an extension that went away")
+        log_info("handshake failed ($(typeof(err))): the token is wrong or the extension went away")
         return :no_welcome
     finally
         close(timer)
@@ -350,9 +350,8 @@ end
 const LAST_JOB_GC = Ref(0.0)
 
 """
-The garbage collection of a completed job (Jobs.jl, COLLECT_AFTER_JOB), on the worker while the session is
-idle. Quick jobs in sequence share one young collection every 250 ms. A full collection (after an
-OutOfMemoryError) always runs.
+The garbage collection of a completed job (Jobs.jl, COLLECT_AFTER_JOB), on the worker while the session is idle. Quick
+jobs in a row share one young collection every 250 ms. A full collection (after an OutOfMemoryError) always runs.
 """
 function collect_if_idle(a::Agent, full::Bool)
     is_busy(a) && return nothing
@@ -367,10 +366,9 @@ end
 send_event(a::Agent, method::String, params::Dict{String,Any}) = (put!(a.events, (method, params)); nothing)
 
 """
-The event sender: on a :default thread when the REPL thread is not in that pool, so that a `busy` event can
-go out while user code runs without a yield (when libuv lets it). All events go through here, so that they
-keep their order: hooks put `busy` in the queue directly. `idle` comes from the worker after it increased the
-generation.
+The event sender. It runs on a :default thread when the REPL thread is not in that pool. A `busy` event can then go out
+while user code runs without a yield (when libuv lets it). All events go through here, so that they keep their order:
+hooks put `busy` in the queue directly. `idle` comes from the worker after it increased the generation.
 """
 function sender_main(a::Agent)
     while true
@@ -407,14 +405,14 @@ end
 """
     start(kind=:repl; ns=Main, ipc=ENV["VARPANE_IPC"], token=ENV["VARPANE_TOKEN"], link_id="")
 
-Starts the agent one time for each process: the io and worker tasks, and the hooks of the session. Never throws.
+Starts the agent once for each process: the io and worker tasks, and the session's hooks. Never throws.
 
-- `:repl`: the REPL hooks. Call it on the thread of the REPL (startup.jl, or the REPL itself for attach).
-- `:kernel` (the snippet of the Jupyter bridge, through kernel.jl): the pre-, post- and post-error hooks of
-  IJulia. The agent finds IJulia in Base.loaded_modules and never loads it. Without IJulia, the agent stays off.
-  Called in the request task of IJulia, so the worker runs on thread 1 of the kernel, while the kernel is idle
-  or a cell yields. A second call with the same link ID does nothing. With a different link ID, or with a
-  `:repl` agent that the startup.jl line started in this kernel, the old agent stops and the new agent replaces it.
+- `:repl`: the REPL hooks. Call it on the REPL thread (startup.jl, or the REPL itself for attach).
+- `:kernel` (the snippet of the Jupyter bridge, through kernel.jl): the pre-, post- and post-error hooks of IJulia. The
+  agent finds IJulia in Base.loaded_modules and never loads it. Without IJulia, the agent stays off. The call comes from
+  the request task of IJulia, so the worker runs on thread 1 of the kernel while the kernel is idle or a cell yields. A
+  second call with the same link ID does nothing. If the link ID is different, or if the startup.jl line started a
+  `:repl` agent in this kernel, the new agent replaces the old one.
 """
 function start(kind::Symbol=:repl; ns=Main, ipc=get(ENV, "VARPANE_IPC", ""), token=get(ENV, "VARPANE_TOKEN", ""),
         label=nothing, hooks::Bool=true, load_ms::Real=0.0, link_id::AbstractString="", log_dir::AbstractString="",
@@ -432,18 +430,18 @@ function start(kind::Symbol=:repl; ns=Main, ipc=get(ENV, "VARPANE_IPC", ""), tok
         end
         load_settings!(CONFIG, ENV, settings)
         if ENDIAN_BOM != 0x04030201
-            log_warn("big-endian hosts are not supported; the agent stays off")
+            log_warn("big-endian hosts are not supported, so the agent stays off")
             return nothing
         end
         if isempty(ipc) || isempty(token)
-            log_warn("VARPANE_IPC or VARPANE_TOKEN is not set; the agent stays off")
+            log_warn("VARPANE_IPC or VARPANE_TOKEN is not set, so the agent stays off")
             return nothing
         end
         IJ = nothing
         if kind === :kernel
             IJ = ijulia === nothing ? get(Base.loaded_modules, PKG_IJULIA, nothing) : ijulia  # tests give a fake
             if IJ === nothing
-                log_warn("start(:kernel): IJulia is not loaded in this process; the agent stays off")
+                log_warn("start(:kernel): IJulia is not loaded in this process, so the agent stays off")
                 return nothing
             end
             frontend = "ijulia"

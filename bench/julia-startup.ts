@@ -1,7 +1,8 @@
 // Startup benchmarks for Julia, on Windows (console driver):
-// - the first list after the REPL starts, precompiled: a real `julia -i` loads the agent through the startup line
-//   in a scratch depot. Process start -> hello -> first list_variables answer; the prompt shows (10 runs);
-// - the load time of the agent (bootstrap: from the line to the return of start()), from the log of the agent;
+// - the first list after the REPL starts, precompiled: a real `julia -i` loads the agent through the startup line in a
+//   scratch depot. Process start -> hello -> first list_variables answer, and the time until the prompt shows (10
+//   runs).
+// - the agent's load time (bootstrap: from the line to the return of start()), from the agent's log.
 // - the cost of the startup line when VARPANE_IPC is not set: `julia -e 0` with and without the line (25 runs each).
 // Usage: node bench/julia-startup.ts [out.json]   (scripts/bench-julia.mjs runs it)
 import { spawnSync } from 'node:child_process';
@@ -45,7 +46,7 @@ for (let i = 0; i < 25; i++) {
 res.startupLineInactive = { withLineMedianMs: median(a), withoutMedianMs: median(b), costMs: median(a) - median(b), runs: 25 };
 console.log('startup line, inactive:', res.startupLineInactive);
 
-// ---- the first list after the REPL starts, and the load time of the agent ----
+// ---- the first list after the REPL starts, and the agent's load time ----
 const depot = await ensureJuliaAgent(j);
 const runs: Record<string, number | null>[] = [];
 for (let i = 0; i < 10; i++) {

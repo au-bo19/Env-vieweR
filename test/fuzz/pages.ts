@@ -1,11 +1,11 @@
 /**
- * The fuzz test of the extension side of the boundary: the data from an agent that the extension and the grid read.
+ * The fuzz test for the extension's side of the boundary: the data from an agent that the extension and the grid read.
  *
- * - `validateHello` (src/ipc/connection.ts): never throws, and agrees with the JSON Schema. It accepts all hellos
- *   that are valid for the schema, and each hello that it accepts is valid for the schema when the keys that it
- *   does not know are removed (it ignores unknown keys intentionally, for agents that are newer than the extension).
- * - `decodePage` and `cellToJson` (protocol/page.ts), on pages that the real PageBuilder made and that the test
- *   then breaks: they decode or throw PageFormatError, never a different error, and they stay fast.
+ * - `validateHello` (src/ipc/connection.ts): never throws, and agrees with the JSON Schema. It accepts every hello that
+ *   is valid for the schema. Every hello that it accepts is valid for the schema once the unknown keys are removed. (It
+ *   ignores unknown keys on purpose, for agents that are newer than the extension.)
+ * - `decodePage` and `cellToJson` (protocol/page.ts), on pages that the real PageBuilder made and the test then breaks.
+ *   They decode or throw PageFormatError, never a different error, and they stay fast.
  */
 import { validateHello } from '../../src/ipc/connection.ts';
 import { PageBuilder, PageFormatError, cellToJson, decodePage, type DictCache } from '../../protocol/page.ts';
@@ -135,7 +135,7 @@ function breakHeader(r: Rng, h: Record<string, unknown>): void {
       parent = next as Record<string | number, unknown>;
     }
     const last = p[p.length - 1]!;
-    // An earlier mutation can have changed an object on this path into an array: do not change its `length`.
+    // An earlier mutation may have changed an object on this path into an array, so do not change its `length`.
     if (Array.isArray(parent) && typeof last !== 'number') continue;
     if (r.chance(0.15)) delete parent[last];
     else parent[last] = typeof parent[last] === 'number' && r.chance(0.5) ? (parent[last] as number) + r.pick([-8, -1, 1, 8, 1000, 2 ** 31]) : anyValue(r);

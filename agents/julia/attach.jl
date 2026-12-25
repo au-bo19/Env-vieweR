@@ -4,11 +4,11 @@
 #
 # (invokelatest: the function that this file defines is newer than the REPL statement that calls it.)
 #
-# The value of this file is a function of the path of the single-use attach file. The file contains the socket
-# path and the token (so that nobody types the token into the REPL or its history), the log folder of Env vieweR
-# and its Julia depot. The function reads the file and deletes it immediately. Then it loads and starts the REPL
-# agent. A session whose environment already has VARPANE_IPC (and the other variables) uses those values and
-# ignores the values of the file. The function defines nothing in Main, prints nothing, and returns nothing.
+# The value of this file is a function of the path of the single-use attach file. The file contains the socket path and
+# the token (so that nobody types the token into the REPL or its history), the log folder of Env vieweR and its Julia
+# depot. The function reads the file and deletes it immediately. Then it loads and starts the REPL agent. If the
+# environment of the session already has VARPANE_IPC (and the other variables), the session uses those values and
+# ignores the ones in the file. The function defines nothing in Main, prints nothing, and returns nothing.
 let L = Base.include(Module(), joinpath(@__DIR__, "load.jl"))
     # The extension writes flat JSON with string values only. This function reads exactly that, before the agent
     # (and its JSON parser) is loaded.

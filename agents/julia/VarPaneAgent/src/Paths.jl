@@ -19,9 +19,9 @@ const MAX_SAFE_INT = 2^53 - 1
 _elem_name(elem) = elem isa AbstractDict ? first(keys(elem)) : nothing
 
 """
-The Symbol for a name or a field from a request. No binding or field has a NUL in its name (Symbol() throws
-on one: a fuzz test found the reply INTERNAL), and no name is longer than 1 KB. Symbol() interns names
-permanently, so the function refuses names that cannot exist before Symbol() interns them.
+The Symbol for a name or a field from a request. No binding or field has a NUL in its name, and no name is longer than 1
+KB. (Symbol() throws on a NUL. A fuzz test found this through an INTERNAL reply.) Symbol() interns names permanently, so
+the function refuses names that cannot exist before Symbol() interns them.
 """
 function name_symbol(s::String)
     (ncodeunits(s) > 1024 || occursin('\0', s)) && throw(not_found())
@@ -29,8 +29,8 @@ function name_symbol(s::String)
 end
 
 """
-True when the lookups in a value of this type give the object that it holds, the same one (===) until user code
-replaces it: fields, tuples, the dicts and sets of Classify.jl, an Array, and the usual views of an Array. The
+True when a lookup in a value of this type gives the object that it holds, the same one (===) until user code replaces
+it. This is true for fields, tuples, the dicts and sets of Classify.jl, an Array, and the usual views of an Array. The
 columns of a table (an adapter) and the elements of other arrays (Transpose, Arrow) can be new objects each time.
 """
 holds_children(@nospecialize(T), ti::TypeInfo) =
@@ -41,7 +41,7 @@ stores_elements(@nospecialize(T)) = T <: Array ||
 
 resolve(ns, path) = lookup(ns, path)[1]
 
-"""(value, derived). A derived value can be a new object at each lookup (refer to holds_children)."""
+"""(value, derived). A derived value can be a new object at each lookup (see holds_children)."""
 function lookup(ns, path)
     path isa AbstractVector && !isempty(path) || throw(bad_request("path must be a non-empty list"))
     length(path) > CONFIG.path_max_depth && throw(bad_request("path is deeper than $(CONFIG.path_max_depth)"))
@@ -117,7 +117,7 @@ function step(@nospecialize(x), elem)
     throw(bad_request("unknown path element"))
 end
 
-"""The dict key that a JSON key represents (refer to key_elem)."""
+"""The dict key that a JSON key represents (see key_elem)."""
 function json_to_key(@nospecialize(d), k)
     if k isa String
         return keytype(d) === Symbol ? name_symbol(k) : k

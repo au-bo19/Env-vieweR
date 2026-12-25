@@ -3,13 +3,13 @@
  *
  * 1. `environmentVariableCollection`: all terminals that open after activation get it. These include
  *    the Python terminal REPL and the REPL of the Julia extension.
- * 2. `process.env` of the extension host, if `envViewer.nativeRepl.injectProcessEnv` is on (the default):
- *    the Python extension starts the Native REPL server without an `env` argument, so the server gets
- *    this environment. This behavior of a shared extension host is not documented. Other Python
- *    processes that the host starts also get the environment, but the shim stays inactive in them.
+ * 2. `process.env` of the extension host, if `envViewer.nativeRepl.injectProcessEnv` is on (the default): the Python
+ *    extension starts the Native REPL server without an `env` argument, so the server inherits it. This behavior of a
+ *    shared extension host is not documented. Other Python processes that the host starts also get the environment, but
+ *    the shim stays inactive in them.
  *
- * The module adds the PYTHONPATH entry only when the shim file exists. Thus it never hides the
- * sitecustomize of a user behind an empty file. This module does not import vscode: the caller gives the collection.
+ * The module adds the PYTHONPATH entry only when the shim file exists. So it never hides a user's sitecustomize behind
+ * an empty file. This module does not import vscode: the caller gives the collection.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -24,7 +24,7 @@ export interface EnvCollection {
 }
 
 export interface AgentEnv {
-  /** VARPANE_LOG_DIR: the folder for the log files of the agents (the log folder of the extension). */
+  /** VARPANE_LOG_DIR: the folder for the log files of the agents (the extension's log folder). */
   /** VARPANE_JULIA_DEPOT: the depot of Env vieweR that holds the compile caches of the Julia agent. */
   /** VARPANE_MEMORY_RESERVE_MB, VARPANE_TOO_SLOW_S: the two budget settings. */
   vars: {
@@ -95,7 +95,7 @@ export function applyToProcessEnv(env: AgentEnv, target: NodeJS.ProcessEnv = pro
   }
   return () => {
     for (const [k, v] of previous) {
-      if (target[k] !== env.vars[k as keyof AgentEnv['vars']]) continue; // a different process changed it after this module
+      if (target[k] !== env.vars[k as keyof AgentEnv['vars']]) continue; // another process changed it after this module
       if (v === undefined) delete target[k];
       else target[k] = v;
     }

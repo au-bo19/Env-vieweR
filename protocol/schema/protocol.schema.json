@@ -53,7 +53,7 @@
         },
         "language": {
           "type": "string",
-          "description": "\"python\", \"julia\". Any string is permitted, so that a new language needs no change to the extension."
+          "description": "\"python\", \"julia\". Any string is allowed, so that a new language needs no change to the extension."
         },
         "language_version": {
           "type": "string",
@@ -145,7 +145,7 @@
         "extension_version"
       ],
       "additionalProperties": false,
-      "description": "The reply of the extension to a valid hello."
+      "description": "The extension's reply to a valid hello."
     },
     "Reject": {
       "type": "object",
@@ -841,7 +841,7 @@
         "op"
       ],
       "additionalProperties": false,
-      "description": "Numbers, dates and datetimes (in the unit of the column). The bounds are inclusive."
+      "description": "Numbers, dates and datetimes (in the column's unit). The bounds are inclusive."
     },
     "InFilter": {
       "type": "object",
@@ -1244,7 +1244,7 @@
               "type": "null"
             }
           ],
-          "description": "Null when the total is unknown or slow to calculate."
+          "description": "Null when the total is unknown or slow to compute."
         }
       },
       "required": [
@@ -1536,7 +1536,7 @@
         "utf8",
         "dict32"
       ],
-      "description": "How the values of a page column are stored.\n- Numbers: raw little-endian values of that width.\n- \"bool\": one byte for each row, 0 or 1.\n- \"utf8\": `values` contains row_count + 1 int32 offsets into `data`.\n- \"dict32\": int32 codes into the dictionary of the column."
+      "description": "How the values of a page column are stored.\n- Numbers: raw little-endian values of that width.\n- \"bool\": one byte for each row, 0 or 1.\n- \"utf8\": `values` contains row_count + 1 int32 offsets into `data`.\n- \"dict32\": int32 codes into the column's dictionary."
     },
     "PageDict": {
       "type": "object",

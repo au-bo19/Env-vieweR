@@ -1,13 +1,13 @@
 /**
- * The sort and filter requests of the grid. Pure functions, no DOM: the DOM part (grid.ts, filters.ts) calls
- * it and draws its state, and the Node tests operate it with a fake API.
+ * The sort and filter requests of the grid. Pure functions, no DOM: the DOM part (grid.ts, filters.ts) calls it and
+ * draws its state, and the Node tests drive it with a fake API.
  *
  * - One job at a time is in progress, because the agent runs one job for each view and a new job cancels the
  *   running job. A request of the same kind replaces the running job (the agent cancels it). A request of
  *   the other kind waits for it.
- * - `applied` is the state of the agent view. `keys` is what the header shows (the request in progress, if any).
- *   The controller calculates `keys` and the requested filter from the jobs and `applied`, and never stores them:
- *   thus they cannot disagree with the agent after a Cancel or a failure.
+ * - `applied` is the state of the agent view. `keys` is what the header shows (the request in progress, if any). The
+ *   controller computes `keys` and the requested filter from the jobs and `applied`, and never stores them. So they
+ *   cannot disagree with the agent after a Cancel or a failure.
  * - TOO_SLOW asks: "Sorting would take about 45 seconds. Sort anyway?" Sort anyway sends the same
  *   request again, which the agent accepts as the confirmation (protocol/README.md).
  * - A failed request keeps the previous state. The header goes back to it.
@@ -38,7 +38,7 @@ interface Job {
   startedAt: number;
   progress: { done: number; total: number; phase?: string } | null;
   firstScreen: boolean;
-  /** The user asked for Cancel. The reply of the agent has not come yet. */
+  /** The user asked for Cancel. The agent's reply has not come yet. */
   cancelling?: boolean;
 }
 
@@ -59,7 +59,7 @@ export interface ViewCallbacks {
   onRevert(): void;
   /** The header marks, the status text or the widget states changed. */
   onChange(): void;
-  /** A filter request failed with BAD_REQUEST (an incorrect regular expression): the widgets mark it. */
+  /** A filter request failed with BAD_REQUEST (a wrong regular expression): the widgets mark it. */
   onFilterError?(message: string, filters: Filter[]): void;
   /** The user cancelled a filter or a search: the widgets go back to these filters of the view. */
   onFilterReverted?(filters: Filter[], search: SearchSpec | undefined): void;
@@ -169,7 +169,7 @@ export class ViewController {
     this.pendingFilter = null;
     if (this.job) {
       this.job.cancelling = true;
-      this.api.cancel(this.job.req); // the promise rejects with the CANCELLED of the agent (after a revert, if there is one)
+      this.api.cancel(this.job.req); // the promise rejects with the agent's CANCELLED (after a revert, if there is one)
     }
     if (filterGone) this.revertFilter();
     this.cb.onChange();

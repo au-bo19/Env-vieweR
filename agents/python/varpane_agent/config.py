@@ -1,10 +1,10 @@
-"""All budgets and limits of the Python agent, in one place (refer to "Safety rules" in docs/DESIGN.md).
+"""All budgets and limits of the Python agent, in one place (see "Safety rules" in docs/DESIGN.md).
 
 Module constants: tests change them by assignment. The values that copy the wire protocol must agree with
 protocol/types.ts.
 
-Two of them are user settings: the extension gives them to new sessions as VARPANE_MEMORY_RESERVE_MB and
-VARPANE_TOO_SLOW_S, only when they are different from the default.
+Two of them are user settings. The extension gives them to new sessions as VARPANE_MEMORY_RESERVE_MB and
+VARPANE_TOO_SLOW_S, but only when they differ from the default.
 """
 import os
 
@@ -77,7 +77,7 @@ GET_CELL_MAX_BYTES = 1024 * 1024   # the limit for max_bytes of get_cell
 PREVIEW_ROWS = 1000           # the rows of a preview
 ESTIMATE_LIMIT_S = 2.0        # the time limit of the size estimate that comes with each preview
 DUCKDB_LIMIT_S = 0.5          # the same for DuckDB, which refuses other work on the connection during this time
-GIVE_BACK_S = 0.2             # before a command of the user: the maximum wait for a DuckDB query of the agent to stop
+GIVE_BACK_S = 0.2             # before a user command: the maximum wait for a DuckDB query of the agent to stop
 
 # ---- rule 9: disconnects -----------------------------------------------------------------------
 RECONNECT_DELAYS_S = (0.25, 0.5, 1.0, 2.0, 4.0, 8.0, 15.0, 30.0)  # then every 30 s

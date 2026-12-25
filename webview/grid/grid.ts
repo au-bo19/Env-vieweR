@@ -2,9 +2,9 @@
  * The canvas grid: the draw operations, the input, the tile cache and the fetch, the selection, the copy,
  * the full text and the status bar. One instance for each webview document.
  *
- * - One canvas with the size of the viewport × devicePixelRatio. The grid draws again on
- *   requestAnimationFrame, only when something changed. The grid draws only the visible rows and columns.
- * - The vertical position is a fractional row index (logical scroll). Refer to core/scroll.ts.
+ * - One canvas with the size of the viewport × devicePixelRatio. The grid redraws on requestAnimationFrame, only when
+ *   something changed. The grid draws only the visible rows and columns.
+ * - The vertical position is a fractional row index (logical scroll). See core/scroll.ts.
  * - The grid gets tiles (256 rows × 32 columns) through Rpc. core/tiles.ts plans them. The grid never
  *   waits for them: tiles that are not there show as placeholders.
  */
@@ -315,7 +315,7 @@ export class Grid {
     this.invalidate();
   }
 
-  /** Reads the theme again and draws again. */
+  /** Reads the theme again and redraws. */
   themeChanged(): void {
     this.th = readTheme();
     for (const m of this.widthCache) m.clear();
@@ -417,10 +417,10 @@ export class Grid {
   }
 
   /**
-   * A header sort goes to the top, where the sorted rows start, when the new order arrives (its first
-   * screen, or the result of a quick sort), not at the click. Thus a refused sort ("Sort anyway?", too
-   * little memory) does not move the view. If the user scrolled in the meantime, the view stays. (Without
-   * this, a grid that was far down waited for the full sort and then showed rows from the middle.)
+   * A header sort goes to the top, where the sorted rows start, when the new order arrives (its first screen, or the
+   * result of a quick sort), not at the click. So a refused sort ("Sort anyway?", too little memory) does not move the
+   * view. If the user scrolled in the meantime, the view stays. (Without this, a grid that was far down waited for the
+   * full sort and then showed rows from the middle.)
    */
   private sortScroll: { top: number; keys: string } | null = null;
 
@@ -481,7 +481,7 @@ export class Grid {
       this.invalidate();
     };
     new ResizeObserver(apply).observe(this.el.wrap);
-    // devicePixelRatio changes (a move to a different monitor, zoom): a media query that matches only the current ratio.
+    // devicePixelRatio changes (a move to another monitor, zoom): a media query that matches only the current ratio.
     const watchDpr = () => {
       const mq = matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`);
       mq.addEventListener('change', () => {
@@ -1265,7 +1265,7 @@ export class Grid {
       // The tooltip of a header tells how it sorts, or why it does not sort.
       const tip = !hinfo ? '' : hinfo.sortable
         ? `${hinfo.name} (${hinfo.type_name}): click to sort, Shift+click to add a sort key`
-        : `${hinfo.name} (${hinfo.type_name}): this column can't be sorted, it holds mixed values`;
+        : `${hinfo.name} (${hinfo.type_name}): this column can't be sorted because it holds mixed values`;
       if (this.el.canvas.title !== tip) this.el.canvas.title = tip;
       const vt = this.vThumb(), ht = this.hThumb();
       const hover = x >= this.W - SB && y >= vt.y && y < vt.y + vt.h ? 'v' : y >= this.H - SB && x >= ht.x && x < ht.x + ht.w ? 'h' : null;
@@ -1600,8 +1600,8 @@ export class Grid {
   }
 
   /**
-   * Marks the view state to save at the end of the frame (one time in each frame at most). VS Code destroys
-   * a hidden webview without a warning, so the state must already be saved when that occurs.
+   * Marks the view state to save at the end of the frame (once in each frame at most). VS Code destroys a hidden
+   * webview without a warning, so the state must already be saved when that happens.
    */
   private scheduleSave(): void {
     if (!this.initialized) return;

@@ -1,7 +1,7 @@
 /**
- * The entry point of the Env vieweR extension: the IPC server with token authentication, the environment
- * injection, the session registry, the logs, the table viewer, the Variables pane, the Jupyter bridge,
- * the editor links, Attach, and the commands that show the state.
+ * The entry point of the Env vieweR extension. It starts the IPC server (with token authentication), the environment
+ * injection, the session registry, the logs, the table viewer, the Variables pane, the Jupyter bridge, the editor links
+ * and Attach. It also registers the commands that show the state.
  */
 import * as vscode from 'vscode';
 import fs from 'node:fs';
@@ -77,9 +77,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<VarPan
     autoRefresh: false, // lists only while the Variables pane is visible (the pane holds a list demand)
     labeler: (hello, linkId) => sessionLabel(hello, linkId, linkId ? linkState.interactiveSource.get(linkId) : undefined),
   });
-  // The same socket path and token for this workspace after reloads, so that agents in terminals that
-  // continue after a reload connect again (src/ipc/endpoint.ts). A new pair if the stable pair cannot be used.
-  // The extension refuses an agent from a different Env vieweR version. It tells the user one time for each process.
+  // The same socket path and token for this workspace after reloads, so that agents in terminals that continue after a
+  // reload reconnect (src/ipc/endpoint.ts). A new pair if the stable pair cannot be used. The extension refuses an
+  // agent from a different Env vieweR version. It tells the user once for each process.
   const rejectedPids = new Set<number>();
   const onRejected = (hello: Hello) => {
     if (rejectedPids.has(hello.pid)) return;
@@ -154,7 +154,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<VarPan
   const restartingAt = new Map<string, number>();
   const markerDir = process.env.VARPANE_NB_MARKER; // the nb integration suite replies to the access prompt
   let promptMarks = 0;
-  const ACCESS_NOTICE = 'Notebook variables are off: Env vieweR was not given access to Jupyter kernels. "Jupyter: Manage Access To Jupyter Kernels" changes that.';
+  const ACCESS_NOTICE = 'Notebook variables are off because Env vieweR does not have access to Jupyter kernels. To give access, run "Jupyter: Manage Access To Jupyter Kernels".';
   let variables: VariablesView | undefined;
   const jupyter = new JupyterBridgeVscode({
     registry,

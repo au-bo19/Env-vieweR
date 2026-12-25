@@ -1,7 +1,7 @@
 /**
- * The VS Code part of the editor links (src/sessions/links.ts): the active editor, and the terminal executions
- * that start while a `.py` or `.jl` file is the active editor (shell integration). The match to a session uses
- * hello.ppid = the process ID of the terminal shell. Implements EditorLinks for the model of the Variables pane.
+ * The VS Code part of the editor links (src/sessions/links.ts). It tracks the active editor, and the terminal
+ * executions that start while a `.py` or `.jl` file is the active editor (shell integration). The match to a session
+ * uses hello.ppid = the process ID of the terminal shell. Implements EditorLinks for the model of the Variables pane.
  */
 import * as vscode from 'vscode';
 import { Emitter, type Disposable } from '../util/emitter.ts';

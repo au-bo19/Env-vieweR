@@ -3,14 +3,14 @@
 #
 # 1. The shim runs the real sitecustomize that it hides, if there is one. If that module raises, the shim
 #    raises the same exception again at the end, so that `site` reports it exactly as without Env vieweR.
-# 2. It does nothing more unless VARPANE_IPC is set. The inactive cost is one environment lookup and the
-#    search for the hidden module (less than 5 ms. Refer to bench/python_shim.py).
+# 2. It does nothing more unless VARPANE_IPC is set. The inactive cost is one environment lookup and the search for the
+#    hidden module (less than 5 ms. See bench/python_shim.py).
 # 3. In the Native REPL server of the Python extension (python_files/python_server.py, identified by
 #    sys.argv[0]), it starts the agent immediately. In other processes, it wraps sys.__interactivehook__, so
 #    that the agent loads only in interactive sessions, never for scripts or `python -c`.
-# 4. IPython does not call that hook. Only when the command line starts IPython (`ipython`, `python -m IPython`),
-#    a finder waits for the import of IPython.terminal.ipapp and wraps the start of the application one time.
-#    The finder and the wrap remove themselves. Programs that import or embed IPython are not changed.
+# 4. IPython does not call that hook. If the command line starts IPython (`ipython`, `python -m IPython`), a finder
+#    waits for the import of IPython.terminal.ipapp and wraps the start of the application once. The finder and the wrap
+#    remove themselves. Programs that import or embed IPython are not changed.
 # The shim never raises an exception of its own.
 import os as _vp_os
 import sys as _vp_sys
@@ -18,7 +18,7 @@ import sys as _vp_sys
 
 def _vp_chain():
     """Runs the sitecustomize that this file hides, under its own name. Returns its exception, if there is one."""
-    # The import system already loaded importlib.machinery. It did not load importlib.util (approximately 2 ms).
+    # The import system already loaded importlib.machinery. It did not load importlib.util (about 2 ms).
     from importlib.machinery import PathFinder
 
     def norm(p):
@@ -51,8 +51,8 @@ def _vp_ipython_check(argv):
     """None if the command line does not start IPython. If not, a function that tells later if it really did."""
     name = _vp_os.path.basename(str(argv[0])).lower() if argv else ""
     if name == "-m":
-        # The name of the module is not in sys.argv at this time. Python 3.9 has no sys.orig_argv, thus __main__ tells
-        # it later. Keep the module: IPython replaces sys.modules["__main__"].
+        # The name of the module is not in sys.argv now. Python 3.9 has no sys.orig_argv, so __main__ tells it later.
+        # Keep the module: IPython replaces sys.modules["__main__"].
         if not any(str(a).endswith("IPython") for a in getattr(_vp_sys, "orig_argv", ("IPython",))):
             return None
         main = _vp_sys.modules["__main__"]

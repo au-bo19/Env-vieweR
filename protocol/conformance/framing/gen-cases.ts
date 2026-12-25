@@ -1,8 +1,8 @@
 /**
  * Writes protocol/conformance/framing/cases.json. Run: npm run conformance:gen
  *
- * This script makes the frames byte by byte. It does not use the encoder of an implementation.
- * Refer to protocol/README.md for how the runners use the cases.
+ * This script makes the frames byte by byte. It does not use the encoder of an implementation. See protocol/README.md
+ * for how the runners use the cases.
  */
 import fs from 'node:fs';
 import path from 'node:path';

@@ -1,8 +1,7 @@
 /**
  * The location of the IPC socket.
- * - Windows: a named pipe \\.\pipe\varpane-<32 hex>. Node cannot set the access list of the pipe, and
- *   the default list lets all local users open it to read. Thus the random name and the token give
- *   the protection (refer to docs/SECURITY.md).
+ * - Windows: a named pipe \\.\pipe\varpane-<32 hex>. Node cannot set the access list of the pipe, and the default list
+ *   lets all local users open it to read. So the random name and the token give the protection (see docs/SECURITY.md).
  * - Linux and macOS: a Unix socket in a directory that only the user can read:
  *   $XDG_RUNTIME_DIR/varpane, or $TMPDIR/varpane-<uid>, mode 0700. The file name is short, because
  *   macOS limits socket paths to 104 bytes.
@@ -28,7 +27,10 @@ export function preparePrivateDir(dir: string): void {
   if ((st.mode & 0o077) !== 0) fs.chmodSync(dir, 0o700);
 }
 
-/** A socket path. With `id` (32 hex), the path stays the same after reloads (refer to endpoint.ts). Without it, the path is random. */
+/**
+ * A socket path. With `id` (32 hex), the path stays the same after reloads (see endpoint.ts). Without it, the path is
+ * random.
+ */
 export function makeIpcPath(id?: string): string {
   const hex = id ?? randomBytes(16).toString('hex');
   if (process.platform === 'win32') return `\\\\.\\pipe\\varpane-${hex}`;

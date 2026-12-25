@@ -1,13 +1,12 @@
 /**
  * One agent connection: the handshake, the match of requests to responses, events, and the busy rule.
  *
- * The busy rule: an agent can be unable to reply while user code runs (Julia does not run libuv tasks
- * then). Thus, if no frame of any kind arrives within `busyTimeoutMs` of a request, the connection fires
- * `onUnresponsive`, and then `onResponsive` when the agent sends frames again. A job (a sort, for example) can
- * be silent for longer: its first sign of life is a progress event, JOB_PROGRESS_MS after its start.
- * The request stays open, and the connection still delivers its late reply. A request
- * does not time out by itself: the caller aborts it with an AbortSignal (which also sends `cancel`).
- * Only a closed socket ends the connection. It then fails the pending requests with DISCONNECTED.
+ * The busy rule: an agent can be unable to reply while user code runs (Julia does not run libuv tasks then). So if no
+ * frame of any kind arrives within `busyTimeoutMs` of a request, the connection fires `onUnresponsive`, and then
+ * `onResponsive` when the agent sends frames again. A job (a sort, for example) can be silent for longer: its first
+ * sign of life is a progress event, JOB_PROGRESS_MS after its start. The request stays open, and the connection still
+ * delivers its late reply. A request does not time out by itself: the caller aborts it with an AbortSignal (which also
+ * sends `cancel`). Only a closed socket ends the connection. It then fails the pending requests with DISCONNECTED.
  *
  * This module does not import vscode.
  */
@@ -270,7 +269,7 @@ export class AgentConnection {
     const h = f.header;
     if (h.type !== 'hello') return this.protocolError(`expected hello, got ${JSON.stringify(h.type)}`);
     if (!tokenEquals(this.opts.token, h.token)) {
-      // Send nothing to the peer: an incorrect token only closes the socket.
+      // Send nothing to the peer: a wrong token only closes the socket.
       this.log.warn(`rejected a connection with a wrong token (pid ${JSON.stringify(h.pid)})`);
       return this.close('wrong token');
     }
@@ -307,7 +306,7 @@ export class AgentConnection {
   private onFrame(f: Frame): void {
     const h = f.header;
     if (h.type === 'response') {
-      // Also for a reply to a cancelled request, which the code below drops.
+      // This includes a reply to a cancelled request, which the code below drops.
       if ((h.error as Partial<ProtoError> | undefined)?.code === 'BUSY') this.sawBusy = true;
       const id = h.id as number;
       const p = this.pending.get(id);

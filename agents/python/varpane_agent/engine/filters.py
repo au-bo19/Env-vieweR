@@ -5,14 +5,14 @@ protocol/conformance/session/reference-engine.ts):
 - range: inclusive bounds (numbers, or decimal strings for 64-bit values and "Infinity"). NaN never
   matches. include_missing adds missing values.
 - in: a set of values. null matches missing values. Categoricals match by level text.
-- contains / starts_with / equals / regex on strings and categorical levels. Not case-sensitive unless
-  case_sensitive is true. Missing values never match. Regular expressions use the dialect of the engine: RE2
-  for Arrow, Rust regex for polars. Levels and other strings use RE2 or Rust regex when the session loaded
-  pyarrow or polars, else Python `re` with limits. An incorrect pattern is BAD_REQUEST.
+- contains / starts_with / equals / regex on strings and categorical levels. Not case-sensitive unless case_sensitive is
+  true. Missing values never match. Regular expressions use the dialect of the engine: RE2 for Arrow, Rust regex for
+  polars. Levels and other strings use RE2 or Rust regex when the session loaded pyarrow or polars, else Python `re`
+  with limits. A bad pattern is BAD_REQUEST.
 - is_missing / not_missing (NaN is not missing). is_true / is_false.
-- search: a row passes when a searchable column matches: strings and levels by substring. Numbers
-  only when the full query is a number (integers must be equal, floats are rounded at the precision of the
-  query). Dates and datetimes only for an ISO date (that day, in the zone of the column).
+- search: a row passes when a searchable column matches: strings and levels by substring. Numbers only when the full
+  query is a number (integers must be equal, floats are rounded at the precision of the query). Dates and datetimes only
+  for an ISO date (that day, in the column's zone).
 
 The result is a bit mask (1 bit for each row, LSB first) and the count of the rows that pass.
 """
@@ -80,8 +80,8 @@ def _to_float(x: Any) -> float:
 
 
 def _float_bound(dtype: Any, x: float, up: bool) -> Any:
-    """The smallest value of a float dtype that is not below x (up), or the largest that is not above x. numpy
-    rounds a Python number to the nearest float32 before it compares, so that `<= 0.1` would keep float32(0.1)."""
+    """The smallest value of a float dtype that is not below x (up), or the largest that is not above x. numpy rounds a
+    Python number to the nearest float32 before it compares, so `<= 0.1` would keep float32(0.1)."""
     np = np_mod()
     with np.errstate(over="ignore", under="ignore"):
         b = dtype.type(x)
@@ -220,12 +220,12 @@ def invalid_regex(msg: str) -> ProtoError:
 
 # ---- regular expressions on levels and Python strings ----------------------------------------------
 #
-# Python `re` holds the GIL during one match and backtracks, thus one match could stop the session of the user for
-# hours. RE2 and Rust regex have linear time and release the GIL: they do the work when the session loaded pyarrow
-# or polars. Without them, _Cost calculates a limit for the steps of `re` from the parsed pattern and the length of
-# the text. No call of `re` starts that can need more than RE_STEPS steps.
+# Python `re` holds the GIL during one match and backtracks, so one match could stop the user's session for hours. RE2
+# and Rust regex have linear time and release the GIL: they do the work when the session loaded pyarrow or polars.
+# Without them, _Cost computes a limit for the steps of `re` from the parsed pattern and the length of the text. A call
+# of `re` that can need more than RE_STEPS steps never starts.
 
-RE_STEPS = 4_000_000     # the steps of one call (measured: refer to test_engine.RegexLimits)
+RE_STEPS = 4_000_000     # the steps of one call (measured: see test_engine.RegexLimits)
 RE_MIN_CHARS = 32        # a pattern that is too slow for a text of this length is refused
 RE_VALUE_S = 0.5         # the time for one long text, when the caller has no check for a cancel
 RE_NODES = 20_000        # the size of a pattern for the analysis
@@ -326,7 +326,7 @@ class _Cost:
         return m | follow
 
     def _first(self, op: str, av: Any, flags: int) -> Tuple[int, bool]:
-        """(the first characters of one part, whether the part can be empty)."""
+        """(the first characters of one part, if the part can be empty)."""
         self.nodes += 1
         if self.nodes > RE_NODES:
             raise _TooComplex
@@ -447,8 +447,8 @@ def _longest(steps: Callable[[int], float]) -> int:
 
 
 def _re_limits(rx: Any) -> Tuple[int, int, bool]:
-    """(the longest text for one search, the longest text for a match at one position, whether the pattern can
-    match only at the start of the text)."""
+    """(the longest text for one search, the longest text for a match at one position, if the pattern can match only at
+    the start of the text)."""
     try:
         from re import _parser as parser  # type: ignore[attr-defined]  # Python 3.11 and newer
     except ImportError:
@@ -561,7 +561,7 @@ def _regex_lut_pred(col: CatCol, text: str, cs: bool) -> Pred:
     lut = np_mod().zeros(len(col.levels) + 1, bool)  # the last slot: code -1
     linear = _linear_match(text, cs)
     if linear is None:
-        _re_match(text, cs)  # an incorrect pattern fails here
+        _re_match(text, cs)  # a wrong pattern fails here
 
     def prepare(job: Job) -> None:
         m = _re_match(text, cs, job.check) if linear is None else None
@@ -618,8 +618,8 @@ def _polars_text(op: str, text: str, cs: bool) -> Callable[[Any], Any]:
 
 
 class Plan:
-    """The compiled filters and search: the engine evaluates `preds` for each chunk of rows and combines them with
-    AND. `anyof` (the search) is combined with OR, then with AND."""
+    """The compiled filters and search: the engine evaluates `preds` for each chunk of rows and combines them with AND.
+    It combines `anyof` (the search) with OR, then with AND."""
 
     def __init__(self) -> None:
         self.preds: List[Pred] = []
@@ -913,8 +913,8 @@ def evaluate(job: Job, plan: Plan, n: int, rows: Any = None, phase: str = "filte
         return int(r.sum())
 
     if rows is not None:
-        # A narrower filter writes bits of random bytes: the ascending rows and the byte-aligned spans make sure
-        # that only one task at a time writes to each byte range
+        # A narrower filter writes bits of random bytes. The rows ascend and the spans are byte-aligned, so only one
+        # task at a time writes to each byte range
         spans_ = _aligned_spans(rows, size)
     else:
         spans_ = spans(m, size)
@@ -1061,7 +1061,7 @@ def _regex_pred_py(col: PyCol, text: str, cs: bool, check: Optional[Callable[[],
         hit = done.get(b)
         if hit is None:
             if levels is None:
-                done.clear()  # the rows come in order: one block is sufficient
+                done.clear()  # the rows come in order: one block is enough
             hit = done[b] = match(texts[b * size:(b + 1) * size])
         return hit[i % size]
     return p

@@ -3,7 +3,7 @@
  * `npm run schema` makes the JSON Schema in protocol/schema/ from this file.
  * All agents must pass the cases in protocol/conformance/.
  *
- * Frame layout (little-endian), refer to protocol/README.md:
+ * Frame layout (little-endian), see protocol/README.md:
  *   u32 frame_len | u32 header_len | header (UTF-8 JSON object) | payload (bytes)
  *
  * Conventions
@@ -81,7 +81,7 @@ export interface Hello {
   protocol: Count;
   /** The value of VARPANE_TOKEN. */
   token: string;
-  /** "python", "julia". Any string is permitted, so that a new language needs no change to the extension. */
+  /** "python", "julia". Any string is allowed, so that a new language needs no change to the extension. */
   language: string;
   /** For example "3.14.0" or "1.13.3". */
   language_version: string;
@@ -101,7 +101,7 @@ export interface Hello {
   capabilities: string[];
 }
 
-/** The reply of the extension to a valid hello. */
+/** The extension's reply to a valid hello. */
 export interface Welcome {
   type: 'welcome';
   /** The protocol version of this connection. */
@@ -149,7 +149,7 @@ export type EventMsg = {
 // ---------------------------------------------------------------------------------------------
 
 export type ErrorCode =
-  /** Not sufficient memory for the operation. detail: needed_bytes, available_bytes. */
+  /** Not enough memory for the operation. detail: needed_bytes, available_bytes. */
   | 'TOO_LARGE'
   /** The operation would take too much time. detail: estimated_ms. */
   | 'TOO_SLOW'
@@ -163,9 +163,9 @@ export type ErrorCode =
   | 'NOT_FOUND'
   /** An unknown method, or a function that this agent does not have. */
   | 'UNSUPPORTED'
-  /** Incorrect params. */
+  /** Wrong params. */
   | 'BAD_REQUEST'
-  /** A lazy query of the user failed (a preview or its row count). The message tells the reason. */
+  /** A lazy query of the user failed (a preview or its row count). The message says why. */
   | 'QUERY_FAILED'
   /** A defect in the agent. */
   | 'INTERNAL'
@@ -270,7 +270,7 @@ export interface BufRef {
  * - Numbers: raw little-endian values of that width.
  * - "bool": one byte for each row, 0 or 1.
  * - "utf8": `values` contains row_count + 1 int32 offsets into `data`.
- * - "dict32": int32 codes into the dictionary of the column.
+ * - "dict32": int32 codes into the column's dictionary.
  */
 export type Encoding =
   | 'i8' | 'i16' | 'i32' | 'i64'
@@ -320,7 +320,7 @@ export type Scalar = string | number | boolean | null;
 
 export type Filter = RangeFilter | InFilter | TextFilter | MissingFilter | BoolFilter;
 
-/** Numbers, dates and datetimes (in the unit of the column). The bounds are inclusive. */
+/** Numbers, dates and datetimes (in the column's unit). The bounds are inclusive. */
 export interface RangeFilter {
   col: Count;
   op: 'range';
@@ -400,7 +400,7 @@ export interface GetChildrenParams {
 }
 export interface GetChildrenResult {
   items: VarInfo[];
-  /** Null when the total is unknown or slow to calculate. */
+  /** Null when the total is unknown or slow to compute. */
   total: Count | null;
 }
 

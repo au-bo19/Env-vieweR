@@ -1,9 +1,10 @@
 /**
- * A stand-in for the `vscode` module, with only the parts that activate() uses, so that a test can run the
- * real src/extension.ts without VS Code. useFakeVscode() must run before the import of a module that imports vscode.
+ * A stand-in for the `vscode` module, with only the parts that activate() uses. A test can then run the real
+ * src/extension.ts without VS Code. Call useFakeVscode() before you import a module that imports vscode.
  *
- * The configuration follows VS Code: a value of the workspace (only if the declared scope permits it), a value
- * of the user, the default in package.json, then the default of the caller. Thus a read of a key that does not exist silently gives the default of the caller.
+ * The configuration follows VS Code. The order is: the workspace value (only if the declared scope allows it), the user
+ * value, the default in package.json, then the default of the caller. So a read of a key that does not exist silently
+ * gives the default of the caller.
  */
 import fs from 'node:fs';
 import { registerHooks } from 'node:module';
@@ -49,7 +50,7 @@ export const fake = {
   reads: [] as { key: string; fallback: unknown }[],
   /** The IDs of the extensions that the code asked for. */
   extensionsAsked: [] as string[],
-  /** The settings of the user, and of the workspace (.vscode/settings.json), by full key. Does not fire a change. */
+  /** The settings of the user and of the workspace (.vscode/settings.json), by full key. Does not fire a change. */
   setSettings(user: Record<string, unknown>, ofWorkspace: Record<string, unknown> = {}): void {
     values.clear();
     workspaceValues.clear();

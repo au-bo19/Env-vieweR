@@ -1,9 +1,9 @@
 /**
- * Closes the agent views that the extension does not need any more: the tab closed, or a Reopen replaced the view.
- * A busy agent can refuse close_view with BUSY. The view (with its sort order and its copies of strings) would then
- * stay in the agent until the session ends. Thus each connection keeps a list of the views to close, which does not
- * depend on the tab. It sends close_view again at the next idle event. Some code runs without an idle event after it,
- * so there are also a small number of timed retries after each idle event. This module does not import vscode.
+ * Closes the agent views that the extension does not need any more: the tab closed, or a Reopen replaced the view. A
+ * busy agent can refuse close_view with BUSY. The view (with its sort order and its copies of strings) would then stay
+ * in the agent until the session ends. So each connection keeps a list of the views to close, which does not depend on
+ * the tab. It sends close_view again at the next idle event. Some code runs without an idle event after it, so there
+ * are also a small number of timed retries after each idle event. This module does not import vscode.
  */
 import { RequestError, type AgentConnection } from '../ipc/connection.ts';
 import type { Logger } from '../log.ts';
@@ -31,7 +31,7 @@ class ViewCloser {
   private readonly views = new Set<string>();
   /** The views whose close_view has no reply yet. */
   private readonly sent = new Set<string>();
-  /** The idle events until now. */
+  /** The idle events so far. */
   private idles = 0;
   private retries = 0;
   private timer: ReturnType<typeof setTimeout> | undefined;

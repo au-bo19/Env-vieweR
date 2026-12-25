@@ -1,6 +1,6 @@
-"""Adapters against real pandas, polars, pyarrow and numpy tables with the standard-v1 cells: the test compares
-each page at random offsets cell by cell with fixture.cell(). Runs in the scratch venvs (scripts/py-venvs.mjs).
-Skipped where a library is not installed."""
+"""Adapters against real pandas, polars, pyarrow and numpy tables with the standard-v1 cells. The test compares pages at
+random offsets with fixture.cell(), cell by cell. Runs in the scratch venvs (scripts/py-venvs.mjs). Skipped where a
+library is not installed."""
 
 import gc
 import importlib.util
@@ -247,7 +247,7 @@ class NumpyTest(unittest.TestCase):
 
 @unittest.skipUnless(HAS["numpy"], "numpy not installed")
 class CellTest(unittest.TestCase):
-    """Pages and get_cell of special types: the info of the column, the encoding and the text agree."""
+    """Pages and get_cell of special types: the column's info, the encoding and the text agree."""
 
     def open(self, obj):
         self.s = Service(lambda: {"t": obj})

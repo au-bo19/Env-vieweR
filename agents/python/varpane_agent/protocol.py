@@ -33,7 +33,7 @@ _U32 = struct.Struct("<I")
 
 
 class FramingError(Exception):
-    """An incorrect frame. `kind` is one of the kinds in protocol/framing.ts (FramingErrorKind)."""
+    """A bad frame. `kind` is one of the kinds in protocol/framing.ts (FramingErrorKind)."""
 
     def __init__(self, kind: str, message: str) -> None:
         super().__init__(message)
@@ -74,9 +74,8 @@ def _parse_header(raw: Bytes) -> Dict[str, Any]:
 
 
 def valid_text(s: str) -> str:
-    """The text with U+FFFD in place of each lone surrogate, as a UTF-8 decoder shows an invalid byte. Python
-    permits lone surrogates (os.fsdecode makes them), UTF-8 does not. Two surrogates that form a pair become
-    their character."""
+    """The text with U+FFFD in place of each lone surrogate, as a UTF-8 decoder shows an invalid byte. Python allows
+    lone surrogates (os.fsdecode makes them), UTF-8 does not. Two surrogates that form a pair become their character."""
     return str.encode(s, "utf-16-le", "surrogatepass").decode("utf-16-le", "replace")
 
 
@@ -109,9 +108,9 @@ def encode_frame(header: Dict[str, Any], payload: Union[Bytes, Iterable[Bytes], 
 class FrameDecoder:
     """An incremental decoder: give byte chunks of any size to feed(), and get the complete frames back.
 
-    After a FramingError, the stream cannot be used, and the connection must close. When an incorrect
-    frame follows correct frames in the same chunk, feed() returns the correct frames and raises at the
-    next call. `error` holds the error immediately.
+    After a FramingError, the stream cannot be used, and the connection must close. When a wrong frame follows correct
+    frames in the same chunk, feed() returns the correct frames and raises at the next call. `error` holds the error
+    immediately.
     """
 
     def __init__(self, max_frame_len: int = MAX_FRAME_LEN) -> None:
@@ -185,10 +184,10 @@ class HandshakeRejected(Exception):
 
 
 class Connection:
-    """A connection to the socket of the extension: framing over a transport (transport.py).
+    """A connection to the extension's socket: framing over a transport (transport.py).
 
-    On Windows, the socket is a named pipe in overlapped mode, so that one thread can wait in recv()
-    while other threads send(). In other systems, it is a Unix socket. send() is thread-safe. recv() is for one thread.
+    On Windows, the socket is a named pipe in overlapped mode, so that one thread can wait in recv() while other threads
+    send(). On other systems, it is a Unix socket. send() is thread-safe. recv() is for one thread.
     """
 
     def __init__(self, path: str, connect_timeout_ms: int = 2000) -> None:

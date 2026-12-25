@@ -1,5 +1,5 @@
-"""Unit tests for the kernel parts of the agent: KernelHooks against a fake IPython shell, the hidden-name rule,
-the run_code frame check, and attach(file). IPython is not necessary."""
+"""Unit tests for the agent's kernel parts: KernelHooks against a fake IPython shell, the hidden-name rule, the run_code
+frame check, and attach(file). IPython is not needed."""
 
 import json
 import os

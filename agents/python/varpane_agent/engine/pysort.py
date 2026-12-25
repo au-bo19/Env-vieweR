@@ -38,7 +38,7 @@ def order_values(keys: Sequence[Sequence[Any]], dirs: Sequence[Tuple[bool, bool]
         groups: List[List[int]] = [[], [], []]
         for p in pos:
             groups[klass(vals[p])].append(p)
-        values = sorted(groups[VALUE], key=vals.__getitem__, reverse=desc)  # stable, also when reversed
+        values = sorted(groups[VALUE], key=vals.__getitem__, reverse=desc)  # stable, even when reversed
         pos = values + groups[NAN] + groups[MISSING] if nulls_last else groups[MISSING] + groups[NAN] + values
     return pos
 

@@ -26,8 +26,8 @@ export class MockAgents {
   }
 
   /**
-   * Starts the mock with the given environment. In the extension host, process.execPath is the binary of the
-   * editor. Thus ELECTRON_RUN_AS_NODE makes it run as plain Node.
+   * Starts the mock with the given environment. In the extension host, process.execPath is the binary of the editor. So
+   * ELECTRON_RUN_AS_NODE makes it run as plain Node.
    */
   start(env: Record<string, string>, args: string[] = []): MockAgentProcess {
     const label = `Mock agent ${++this.n}`;

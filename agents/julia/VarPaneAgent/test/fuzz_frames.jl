@@ -2,11 +2,11 @@
 #
 #   julia --startup-file=no fuzz_frames.jl <inputs.jsonl> <outputs.jsonl>
 #
-# Each input line is {"id", "hex", "max"}. Each output line is {"id", "out", "ms"}, and "problem" when the chunk
-# plans did not agree, an exception other than a FramingError occurred, the decoder kept more than max + 8 bytes,
-# or one decode allocated more than 64 × the input + 1 MiB (@allocated). The canonical result is the one that
-# test/fuzz/frames.ts prints (canon there). Only MiniJSON and Protocol of the agent are loaded, into their own
-# module, so that no package environment is necessary.
+# Each input line is {"id", "hex", "max"}. Each output line is {"id", "out", "ms"}. It also has "problem" in these
+# cases: the chunk plans did not agree, an exception other than a FramingError occurred, the decoder kept more than max
+# + 8 bytes, or one decode allocated more than 64 × the input + 1 MiB (@allocated). The canonical result is the one that
+# test/fuzz/frames.ts prints (canon there). Only MiniJSON and Protocol of the agent are loaded, into their own module,
+# so that no package environment is needed.
 
 module FuzzFrames
 

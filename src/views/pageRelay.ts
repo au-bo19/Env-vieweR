@@ -1,18 +1,18 @@
 /**
- * Connects one table viewer webview to its agent view. This module does not import vscode, so Node tests
- * examine it against the mock agent.
+ * Connects one table viewer webview to its agent view. This module does not import vscode, so Node tests cover it
+ * against the mock agent.
  *
- * It owns the agent view (open_view at the start, close_view at dispose, through closeViews.ts), one AbortController for each
- * request in progress (an abort sends `cancel` to the agent), the current webview epoch, and the
- * session state that the tab shows. It holds no rows: it sends the pages on in the buffer of the frame.
+ * It owns the agent view: it sends open_view at the start and close_view at dispose, through closeViews.ts. It also
+ * owns one AbortController for each request in progress (an abort sends `cancel` to the agent), the current webview
+ * epoch, and the session state that the tab shows. It holds no rows: it sends the pages on in the buffer of the frame.
  * The webview owns the dictionaries. `dictsKnown` goes through without changes.
  *
- * It sends set_sort, set_filter and column_profile to the agent, and the progress events of the agent back
- * to the webview. It keeps the sort and the filter of the agent view (`applied`) and their times. Thus
- * it can apply them again after the data changes, after a Reopen and after a restart.
+ * It sends set_sort, set_filter and column_profile to the agent, and the agent's progress events back to the webview.
+ * It keeps the sort and the filter of the agent view (`applied`) and their times. So it can apply them again after the
+ * data changes, after a Reopen and after a restart.
  *
- * A preview of a lazy query (`preview`) runs the query of the user. Thus it never opens again without the user, and a
- * closed tab cancels it. After it opens, the relay asks for the size of the full result (estimate_collect).
+ * A preview of a lazy query (`preview`) runs the user's query. So it never opens again without the user, and a closed
+ * tab cancels it. After it opens, the relay asks for the size of the full result (estimate_collect).
  */
 import type { ColumnInfo, ErrorCode, ErrorDetail, Filter, OpenViewResult, ParamsOf, Path, SortKey, ViewChangeResult } from '../../protocol/types.ts';
 import { RequestError, type AgentConnection } from '../ipc/connection.ts';
@@ -71,7 +71,7 @@ interface ViewJob {
 
 const errorOf = (e: unknown): { code: ErrorCode; message: string; detail?: ErrorDetail } => {
   if (e instanceof RequestError) {
-    // The sentence of the agent, without the method prefix that RequestError adds for the logs.
+    // The agent's sentence, without the method prefix that RequestError adds for the logs.
     const message = e.header && typeof (e.header.error as { message?: unknown })?.message === 'string' ? (e.header.error as { message: string }).message : e.message;
     return e.detail ? { code: e.code, message, detail: e.detail } : { code: e.code, message };
   }
@@ -99,9 +99,9 @@ export class PageRelay {
   /** The time of the last set_sort and set_filter (ms), for the automatic re-apply. */
   readonly timing = { sortMs: 0, filterMs: 0 };
   /**
-   * Measurements (the integration suite): the times of the last set_sort on the clock of the extension
-   * host (performance.now): sent, the first_screen event of the agent, the reply, and the first pages
-   * that the webview requested after the send (request time, reply time).
+   * Measurements for the integration suite: the times of the last set_sort, on the clock of the extension host
+   * (performance.now). They are the send, the agent's first_screen event, the reply, and the first pages that the
+   * webview requested after the send (request time, reply time).
    */
   readonly sortTrace = { sentAt: 0, firstScreenAt: 0, replyAt: 0, pages: [] as { reqAt: number; replyAt: number; rows: number }[] };
   /** After a restart: the connection of the new session. The next reopen uses it. */
@@ -148,7 +148,7 @@ export class PageRelay {
     return this.session;
   }
 
-  /** Sends the progress events of the agent for the requests of this relay. */
+  /** Sends the agent's progress events for the requests of this relay. */
   private listen(): void {
     this.eventSub?.dispose();
     if (this.o.conn.isClosed) return;
@@ -184,12 +184,12 @@ export class PageRelay {
   }
 
   /**
-   * open_view, sent again while the agent replies with BUSY. The Python agent refuses all requests while
-   * user code runs, open_view also. The tab then shows "the session is busy" and opens at the next idle
-   * event, or after one second (the basic Python REPL has no busy event to wait for).
+   * open_view, sent again while the agent replies with BUSY. The Python agent refuses all requests while user code
+   * runs, including open_view. The tab then shows "the session is busy" and opens at the next idle event, or after one
+   * second (the basic Python REPL has no busy event to wait for).
    *
-   * An abort does not go to the agent: the agent could already have opened the view, and nobody would know its ID.
-   * Thus the relay waits for the reply. If the tab does not need the view any more, it closes the view and fails.
+   * An abort does not go to the agent, because the agent may already have opened the view, and then nobody would know
+   * its ID. So the relay waits for the reply. If the tab does not need the view any more, it closes the view and fails.
    */
   private async openView(signal?: AbortSignal): Promise<OpenViewResult> {
     const conn = this.o.conn;
@@ -264,8 +264,8 @@ export class PageRelay {
   }
 
   /**
-   * An agent error for the webview. For a defect in Env vieweR (INTERNAL, or a BAD_REQUEST that is not about a
-   * regular expression), the webview shows a general sentence (webview/shared/errorText.ts). Thus the details go to the log.
+   * An agent error for the webview. For a defect in Env vieweR (INTERNAL, or a BAD_REQUEST that is not about a regular
+   * expression), the webview shows a general sentence (webview/shared/errorText.ts). So the details go to the log.
    */
   private failed(method: string, e: unknown): { code: ErrorCode; message: string; detail?: ErrorDetail } {
     const err = errorOf(e);
@@ -344,7 +344,7 @@ export class PageRelay {
   setStale(reason: StaleReason): void {
     if (this.stale === reason) return;
     if (this.stale === 'restarted') return; // only Reopen removes this state
-    // After pages fail (shape_changed, removed), a later data_changed does not make them operate again.
+    // After pages fail (shape_changed, removed), a later data_changed does not make them work again.
     if (this.stale && this.stale !== 'data_changed' && reason === 'data_changed') return;
     this.stale = reason;
     this.log.info(`table ${this.o.title}: view ${this.view?.view_id} is stale (${reason})`);
@@ -404,7 +404,7 @@ export class PageRelay {
       this.applied = emptyApplied(v.view_version, v.nrows);
       this.log.info(`table ${this.o.title}: reopened as view ${v.view_id}, ${v.nrows} × ${v.ncols}`);
       if (steps > 1 && old && !sameColumns(old.columns, v.columns)) {
-        this.log.info(`table ${this.o.title}: the columns changed; the sort and filter are not applied again`);
+        this.log.info(`table ${this.o.title}: the columns changed, so the sort and filter are not applied again`);
       } else if (steps > 1) {
         this.stats.reapplies++;
         if (want.filters.length > 0 || want.search?.text) {
@@ -430,7 +430,7 @@ export class PageRelay {
     this.estimate(false);
   }
 
-  /** Loads the document again. It then gets a new init. */
+  /** Reloads the document. It then gets a new init. */
   private reload(): void {
     if (this.onReload) {
       this.epoch = null;
@@ -441,8 +441,8 @@ export class PageRelay {
   }
 
   /**
-   * After a job of an earlier document: when no job runs, load the document again, so that it shows the new sort
-   * or filter. The webview has no message for a result that it did not ask for.
+   * After a job of an earlier document: when no job runs, reload the document, so that it shows the new sort or filter.
+   * The webview has no message for a result that it did not ask for.
    */
   private catchUp(): void {
     if (this.behind && this.jobs.size === 0 && this.epoch !== null && !this.reopening && !this.disposed) this.reload();
@@ -453,7 +453,7 @@ export class PageRelay {
     return this.next !== undefined;
   }
 
-  /** The state of the session changed (from the registry). */
+  /** The session's state changed (from the registry). */
   setSessionState(state: GridSessionState): void {
     if (state !== 'busy') for (const wake of this.idleWaiters.splice(0)) wake(); // an open that waits for the idle state tries again
     if (this.session === state || this.session === 'disconnected') return;

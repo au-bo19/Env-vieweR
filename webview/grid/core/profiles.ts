@@ -11,8 +11,8 @@ export class ProfileCache<P, E> {
   }
 
   /**
-   * Gets the profile of `col`, with `load` if necessary. `then` is called one time: with null when the profile is
-   * there (immediately if it is already there), or with the error.
+   * Gets the profile of `col`, with `load` if necessary. `then` is called once: with null when the profile is there
+   * (immediately if it is already there), or with the error.
    */
   need(col: number, load: () => Promise<P>, then?: (error: E | null) => void): void {
     if (this.ready.has(col)) {

@@ -2,10 +2,10 @@
 # attach.jl ("Env vieweR: Attach to Session…") share. Each includes this file into a temporary module
 # (`Base.include(Module(), ".../load.jl")`), so that nothing goes into Main. Its value is a NamedTuple:
 #
-# - load_agent(depot): puts this folder (an implicit environment that contains VarPaneAgent/) at the end of
-#   LOAD_PATH, and the compile-cache depot of Env vieweR at the end of DEPOT_PATH. Loads the agent only when it
-#   is already precompiled for this Julia, so that a session never compiles it (that would add seconds and write
-#   into the depot of the user). Restores LOAD_PATH and DEPOT_PATH exactly. Returns the module, or nothing.
+# - load_agent(depot): puts this folder (an implicit environment that contains VarPaneAgent/) at the end of LOAD_PATH,
+#   and the compile-cache depot of Env vieweR at the end of DEPOT_PATH. Loads the agent only when it is already
+#   precompiled for this Julia, so that a session never compiles it (that would add seconds and write into the user's
+#   depot). Restores LOAD_PATH and DEPOT_PATH exactly. Returns the module, or nothing.
 # - note(msg): one line in the log folder of Env vieweR. Nothing is ever printed.
 # - kernel_launch(): true when this process started to run an IJulia kernel (`-e "import IJulia;
 #   IJulia.run_kernel()"`, the kernelspec of IJulia. Older kernelspecs ran IJulia/src/kernel.jl as the program).
@@ -41,7 +41,7 @@ let
                 if Base.isprecompiled(id)
                     mod = Base.require(id)
                 else
-                    note("VarPaneAgent is not precompiled for Julia $(VERSION) yet; staying dormant (run \"Env vieweR: Precompile Julia Agent\")")
+                    note("VarPaneAgent is not precompiled for Julia $(VERSION) yet, so the agent stays off (run \"Env vieweR: Precompile Julia Agent\")")
                 end
             else
                 note("no VarPaneAgent package next to $(here)")

@@ -1,9 +1,10 @@
 /**
  * The single-use attach file. This module does not import vscode.
  *
- * "Attach to Session…" types a line into a terminal. The line gives only the path of this file. The file
- * contains the socket path and the token. Thus nobody types the token, and it does not go into the history of the REPL.
- * - The file is in the log folder of Env vieweR (on Windows, in the profile of the user). On Linux and macOS, its mode is 0600.
+ * "Attach to Session…" types a line into a terminal. The line gives only the path of this file. The file contains the
+ * socket path and the token. So nobody types the token, and it does not go into the history of the REPL.
+ * - The file is in the log folder of Env vieweR (on Windows, in the user's profile). On Linux and macOS, its mode is
+ *   0600.
  * - The agent reads the file and deletes it immediately.
  * - If nobody deleted the file, the extension deletes it after ttlMs (60 s), and on dispose.
  */
@@ -14,7 +15,7 @@ import path from 'node:path';
 export interface AttachData {
   ipc: string;
   token: string;
-  /** The log folder of Env vieweR, for the log of the agent when the environment of the session gives no folder. */
+  /** The log folder of Env vieweR, for the agent's log when the session's environment gives no folder. */
   log_dir?: string;
   /** The Julia depot of Env vieweR (the precompiled agent), for Julia sessions that started before Env vieweR. */
   julia_depot?: string;

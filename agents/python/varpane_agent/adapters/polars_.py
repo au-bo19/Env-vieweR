@@ -1,12 +1,12 @@
 """polars 1.x and 2.x: DataFrame and Series (LazyFrame is lazy: classify.LAZY_NAMES. The agent never touches it).
 
 For each page, each column is `df.to_series(j).slice(start, count)`, a zero-copy view:
-- numbers, booleans: to_numpy() (zero-copy without nulls), nulls through is_null();
-- Date, Datetime, Duration, Time: to_physical() int32 / int64 in the unit of the dtype;
-- String: the Arrow buffers through to_arrow() when pyarrow is loaded, else one str for each cell;
-- Enum: the physical codes and dtype.categories (dict32, fixed levels);
-- Categorical: text for each page. polars 1.x keeps categories in a global pool, and polars 2.x
-  removed `get_categories`. Thus the codes cannot map to a stable dictionary;
+- numbers, booleans: to_numpy() (zero-copy without nulls), nulls through is_null().
+- Date, Datetime, Duration, Time: to_physical() int32 / int64 in the unit of the dtype.
+- String: the Arrow buffers through to_arrow() when pyarrow is loaded, else one str for each cell.
+- Enum: the physical codes and dtype.categories (dict32, fixed levels).
+- Categorical: text for each page. polars 1.x keeps categories in a global pool, and polars 2.x removed
+  `get_categories`. So the codes cannot map to a stable dictionary.
 - Decimal, List, Struct, Binary, Object: text for each cell.
 """
 

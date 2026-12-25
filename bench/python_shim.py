@@ -8,8 +8,8 @@ For each Python that the script finds (3.9 to 3.14 through uv, the 32-bit 3.13 o
 - without the shim,
 - with the inactive shim (on PYTHONPATH, VARPANE_IPC not set),
 - with the active shim, not interactive (VARPANE_IPC set. `-c` never loads the agent).
-Also, for each Python: the import time of the agent (target: less than 50 ms, from the targets table in
-docs/DESIGN.md) and the cost of one idle event in the hook (target: less than 0.1 ms for each user command).
+Also, for each Python: the agent's import time (target: less than 50 ms, from the targets table in docs/DESIGN.md) and
+the cost of one idle event in the hook (target: less than 0.1 ms for each user command).
 """
 
 from __future__ import annotations

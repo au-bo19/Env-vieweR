@@ -5,8 +5,8 @@
  * that keep the order. The next key refines their tie runs, or the reference comparator does this for strings
  * that are longer than their 8-byte prefix.
  *
- * The work runs in chunks: `JobCtx.tick` yields to the event loop approximately every 20 ms. Thus the agent
- * continues to serve pages, sends progress events, and applies a cancel between chunks.
+ * The work runs in chunks: `JobCtx.tick` yields to the event loop about every 20 ms. So the agent keeps serving pages,
+ * sends progress events, and applies a cancel between chunks.
  */
 import type { SortKey } from '../../protocol/types.ts';
 import { compareRows, MAX_LEVELS, cmpCodePoints, isFloatCol, valueClass, V_MISSING, V_NAN, type RefTable } from '../../protocol/conformance/session/reference-engine.ts';
@@ -32,9 +32,9 @@ export interface JobCtx {
 // ---------------------------------------------------------------------------------------------
 
 /**
- * The sort keys of a column, made one time for each column: an unsigned key for each row that keeps the order
- * (32 bits in `lo`, or 64 with `hi`), the value class (value, NaN, missing) when not all rows are values, and
- * for strings a flag for the rows that are longer than the 8-byte prefix (their ties need a full comparison).
+ * The sort keys of a column, made once for each column. Each row has an unsigned key that keeps the order (32 bits in
+ * `lo`, or 64 with `hi`). When not all rows are values, each row also has its value class (value, NaN, missing). For
+ * strings, a flag marks the rows that are longer than the 8-byte prefix, because their ties need a full comparison.
  */
 export interface KeyCol {
   lo: Uint32Array;
@@ -299,7 +299,7 @@ async function sortGroup(s: SortSetup, rows: Int32Array, ki: number): Promise<vo
   }
 }
 
-/** The rounds of string refinement before the remaining part of a tie run is compared in full. */
+/** The rounds of string refinement before the rest of a tie run is compared in full. */
 const MAX_REFINE_OFFSET = 32;
 
 /**
@@ -414,7 +414,7 @@ export async function topK(ctx: JobCtx, ref: RefTable, keys: readonly SortKey[],
         limit = Math.max(4 * k + 4096, 2 * buf.length);
       }
     }
-    await ctx.tick(b, n, 'sort'); // the engine announces the first_screen phase one time, when it is ready
+    await ctx.tick(b, n, 'sort'); // the engine announces the first_screen phase once, when it is ready
   }
   if (tR !== Infinity) buf = buf.filter(le);
   buf.sort((x, y) => x - y);
@@ -431,8 +431,8 @@ export async function topK(ctx: JobCtx, ref: RefTable, keys: readonly SortKey[],
 export async function evalMask(ctx: JobCtx, n: number, pred: (r: number) => boolean, phase: string): Promise<[Uint8Array, number]> {
   const mask = new Uint8Array((n + 7) >> 3);
   let count = 0;
-  // Small chunks: a slow predicate (a backtracking regular expression on long strings) still sees Cancel within
-  // approximately one second. tick() yields only every 15 ms, so fast predicates pay almost nothing.
+  // Small chunks: a slow predicate (a backtracking regular expression on long strings) still sees Cancel within about
+  // one second. tick() yields only every 15 ms, so fast predicates pay almost nothing.
   const CHUNK = 1 << 12;
   for (let a = 0; a < n; a += CHUNK) {
     const b = Math.min(n, a + CHUNK);
@@ -462,7 +462,7 @@ export function applyMask(n: number, order: Int32Array | null, mask: Uint8Array,
   return out;
 }
 
-/** A column profile, as the reference engine defines it, calculated in chunks. */
+/** A column profile, as the reference engine defines it, computed in chunks. */
 export async function profile(ctx: JobCtx, ref: RefTable, c: number, kind: 'range' | 'levels'): Promise<RangeProfile | LevelsProfile> {
   const col = ref.columns[c]!;
   const info = col.info;

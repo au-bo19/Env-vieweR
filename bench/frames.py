@@ -2,9 +2,9 @@
 
     import sys; sys.path.insert(0, r"<repo>/bench"); from frames import *
 
-- light_pandas(n), light_polars(n): 8 columns (id, float64, int32, tz datetime, categorical,
-  string backed by Arrow, bool, nullable int64), made in some seconds at 30M rows. Column 0 is the
-  row number, which the grid smoke checks read back.
+- light_pandas(n), light_polars(n): 8 columns (id, float64, int32, tz datetime, categorical, string backed by Arrow,
+  bool, nullable int64), made in a few seconds at 30M rows. Column 0 is the row number, which the grid smoke checks read
+  back.
 - reference_pandas(n), reference_polars(n): the standard-v1 reference table (30M x 20), from
   agents/python/tests/support/realtables.py.
 """

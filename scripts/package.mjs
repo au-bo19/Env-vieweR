@@ -1,13 +1,12 @@
 // npm run package: the release VSIX.
-//   1. the release build: node esbuild.mjs --production (no mock agent or benchmark commands, no source maps);
-//   2. a staged copy in .cache/package: the files that .vscodeignore lets through, and a release package.json
-//      without the development commands, scripts and devDependencies (the package.json of the repository does not change);
+//   1. the release build: node esbuild.mjs --production (no mock agent or benchmark commands, no source maps).
+//   2. a staged copy in .cache/package: the files that .vscodeignore lets through, and a release package.json without
+//      the development commands, scripts and devDependencies (the package.json of the repository does not change).
 //   3. vsce package --no-dependencies (the bundles contain all dependencies) into the root of the repository.
 // The script shows the files in the VSIX and its size. Publication (vsce publish, ovsx publish) is a manual step.
-// --test: the same package with the development commands and the integration suites (esbuild
-// --dev-hooks) and with the mock agent, as .cache/package-test/<name>-<version>-test.vsix, for
-// `node test/integration/run.mjs --vsix <file>` (the installed package must pass the integration suite).
-// At the end, the script builds dist/ again for development.
+// --test: the same package, with the development commands, the integration suites (esbuild --dev-hooks) and the mock
+// agent. It goes to .cache/package-test/<name>-<version>-test.vsix, for `node test/integration/run.mjs --vsix <file>`.
+// The installed package must pass the integration suite. At the end, the script builds dist/ again for development.
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -90,9 +89,9 @@ function globRe(g) {
     fs.mkdirSync(path.dirname(path.join(stage, f)), { recursive: true });
     fs.copyFileSync(path.join(repo, f), path.join(stage, f));
   }
-  // The README.md of the repository is a short introduction with a link to docs/USER-GUIDE.md. Without a
-  // repository URL, vsce cannot change a relative link and stops. Thus the VSIX uses the user guide as its
-  // README. The user guide must not contain relative links.
+  // The README.md of the repository is a short introduction with a link to docs/USER-GUIDE.md. Without a repository
+  // URL, vsce cannot change a relative link and stops. So the VSIX uses the user guide as its README. The user guide
+  // must not contain relative links.
   fs.copyFileSync(path.join(repo, 'docs', 'USER-GUIDE.md'), path.join(stage, 'README.md'));
   const pkg = JSON.parse(fs.readFileSync(path.join(repo, 'package.json'), 'utf8'));
   fs.writeFileSync(path.join(stage, 'package.json'), JSON.stringify(releaseManifest(pkg), null, 2) + '\n');

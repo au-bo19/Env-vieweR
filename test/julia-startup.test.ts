@@ -1,5 +1,5 @@
-// The startup.jl line for "Env vieweR: Enable/Disable for Julia" (src/julia/startupFile.ts), on scratch files only:
-// the test never touches the real startup.jl of the user.
+// The startup.jl line for "Env vieweR: Enable/Disable for Julia" (src/julia/startupFile.ts), on scratch files only: the
+// test never touches the user's real startup.jl.
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -49,7 +49,7 @@ test('enable and disable on a scratch file, created with its folder when missing
   }
 });
 
-/** Makes a symbolic link, or skips the test when Windows does not permit it. */
+/** Makes a symbolic link, or skips the test when Windows does not allow it. */
 function linkOrSkip(t: TestContext, target: string, link: string, type: 'file' | 'junction'): boolean {
   try {
     fs.symlinkSync(target, link, type);

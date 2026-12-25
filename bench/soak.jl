@@ -1,8 +1,8 @@
-# The session part of the soak test (src/dev/soak.ts), the Julia equivalent of bench/soak.py. The driver includes
-# this file one time into Main, then types one line for each action: `Soak.<helper>(...)`. Base only. The tables are
-# DataFrames that the session made (ref_df, ij_df), used through generic indexing. The helpers never throw: if an
-# exception reaches the session, the driver did not cause it. Julia cannot delete a global, so "delete" gives the
-# value `nothing`. The names of the driver are sk_*.
+# The session part of the soak test (src/dev/soak.ts), the Julia equivalent of bench/soak.py. The driver includes this
+# file once into Main, then types one line for each action: `Soak.<helper>(...)`. Base only. The tables are DataFrames
+# that the session made (ref_df, ij_df), used through generic indexing. The helpers never throw: if an exception reaches
+# the session, the driver did not cause it. Julia cannot delete a global, so "delete" gives the value `nothing`. The
+# driver's names are sk_*.
 module Soak
 
 const BASE_SMALL = (:sk_x, :sk_t, :sk_d, :sk_l)
@@ -93,9 +93,9 @@ function reset()
     nothing
 end
 
-"""The one-line liveness probe: the session itself writes the data that the driver examines to `path`. `live=` is
-the heap in use after the last collection (after `reset`, a full collection): the memory check uses it for Julia,
-because the private bytes of Julia keep the memory that the collector freed."""
+"""The one-line liveness probe: the session itself writes the data that the driver checks to `path`. `live=` is the heap
+in use after the last collection (after `reset`, a full collection). The memory check uses it for Julia, because the
+private bytes of Julia still include memory that the collector freed."""
 function probe(path::AbstractString)
     e = isdefined(Main, :err) ? getfield(Main, :err) : nothing
     last = e === nothing ? "" : replace(first(sprint(show, e), 500), '\n' => ' ', '\r' => ' ')
@@ -108,7 +108,7 @@ function probe(path::AbstractString)
     end
     write(path * ".tmp", take!(io))
     mv(path * ".tmp", path; force=true)
-    # Reported one time: the next probe sees only the errors after this probe.
+    # Reported once: the next probe sees only the errors after this probe.
     e === nothing || Core.eval(Main, :(err = nothing))
     empty!(HELPER_ERRORS)
     nothing

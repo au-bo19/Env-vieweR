@@ -7,9 +7,9 @@
  * - terminal REPL: vscode.window.createTerminal with that Python as the shell, so that it gets the
  *   environment collection (VARPANE_* and the shim on PYTHONPATH). On 3.13 and newer, it runs _pyrepl.
  * - basic REPL: the same, with PYTHON_BASIC_REPL=1.
- * - Native REPL: python_files/python_server.py of the installed Python extension, started in the same way
- *   as the Python extension starts it (no env: it gets process.env of the extension host), and operated
- *   with its Content-Length JSON-RPC `execute`. The real Shift+Enter path is a check by hand.
+ * - Native REPL: python_files/python_server.py of the installed Python extension, started the way the Python extension
+ *   starts it (no env: it gets process.env of the extension host), and driven with its Content-Length JSON-RPC
+ *   `execute`. The real Shift+Enter path needs a manual check.
  */
 import * as vscode from 'vscode';
 import { spawn, type ChildProcess } from 'node:child_process';
@@ -21,8 +21,8 @@ import type { Session } from '../sessions/registry.ts';
 import { openTable, runPlan, waitForSnapshot, type GridBenchDeps, type OpenedTable } from './gridBench.ts';
 import { measureHeaderSorts, runRealSortChecks } from './realSortChecks.ts';
 
-/** light_pandas / light_polars: `value` is column 1 and `word` is column 5. Each of the 50,000 words occurs
- * exactly 600 times in 30M rows. Thus 'w0001' (w00010 to w00019) matches 6,000 rows, and 'w00012' matches 600. */
+/** light_pandas / light_polars: `value` is column 1 and `word` is column 5. Each of the 50,000 words appears exactly
+ * 600 times in 30M rows. So 'w0001' (w00010 to w00019) matches 6,000 rows, and 'w00012' matches 600. */
 const PY_SORT_SPEC = {
   nrows: 30_000_000, numCol: 1, strCol: 5, filterText: 'w0001', narrowText: 'w00012', searchText: 'w00012',
   counts: { filter: 6000, narrow: 600, search: 600 },
@@ -52,7 +52,7 @@ export async function nextPythonSession(api: VarPaneApi, since: number, pred: (s
   }
 }
 
-/** Waits until the list of the session contains `names` (lists on demand: the pane is visible, or the check asks). */
+/** Waits until the session's list contains `names` (lists on demand: the pane is visible, or the check asks). */
 export async function waitForVars(api: VarPaneApi, s: Session, names: string[], timeoutMs: number): Promise<boolean> {
   const t0 = Date.now();
   while (!names.every((n) => s.vars.has(n))) {
@@ -84,7 +84,7 @@ export async function startTerminalRepl(api: VarPaneApi, py: string, name: strin
   return { term, s, control };
 }
 
-/** The Native REPL server of the Python extension, started and operated as the Python extension does it. */
+/** The Native REPL server of the Python extension, started and driven the way the Python extension does it. */
 export class NativeReplServer {
   readonly proc: ChildProcess;
   private buf = Buffer.alloc(0);
@@ -173,8 +173,8 @@ export async function runPythonChecks(api: VarPaneApi, res: Record<string, unkno
   const pane = await api.variables.probe();
   check('the pane shows them under Data', pane.current === s.id && pane.visible.some((r) => r[0] === 'df') && pane.visible.some((r) => r[0] === 'pl_df'),
     { rows: pane.rows, first: pane.visible.slice(0, 4) });
-  // A check by hand found this: at the default width of the side bar, Value was not visible, and the first group
-  // header was cut (the table button went onto a second line in the row).
+  // A manual check found this: at the default width of the side bar, Value was not visible, and the first group header
+  // was cut (the table button wrapped onto a second line in the row).
   check('the pane fits its width: Value is shown, and no row overflows its height',
     pane.layout.columns.includes('Value') && pane.layout.valueWidth >= 80 && pane.layout.rowsOverflowing === 0,
     pane.layout);
@@ -196,8 +196,8 @@ export async function runPythonChecks(api: VarPaneApi, res: Record<string, unkno
   check('a changed value rewrites exactly its row', changed.visible.some((r) => r[0] === 'vp_x' && r[3] === '42') && changed.lastVarsUpdatedRows === 1,
     { rowsRewritten: changed.lastVarsUpdatedRows });
 
-  // A check by hand found this: an expanded tuple that got a new value after a failed command still showed
-  // the children of the old value.
+  // A manual check found this: an expanded tuple that got a new value after a failed command still showed the children
+  // of the old value.
   const kids = (p: { visible: [string, string, string, string][] }) => p.visible.filter((r) => /^\[\d+\]$/.test(r[0])).map((r) => r[3]);
   term.sendText('vp_t = (10, 20)');
   await until(() => s.vars.get('vp_t')?.summary === '(10, 20)', 15000);
@@ -376,9 +376,9 @@ async function gridSmokePython(t: OpenedTable, out: Record<string, unknown>, che
 }
 
 // =================================================================================================
-// npm run bench:sort (Python part): from a header click until the first sorted screen is drawn, end to end,
-// on the 30M x 20 reference tables: pandas 3 with Arrow strings and polars in one REPL, then pandas with object
-// strings in a different REPL (one at a time: each holds some GB). Columns: 1 is f64 (NaN), 2 is str_hi.
+// npm run bench:sort (Python part): from a header click until the first sorted screen is drawn, end to end, on the 30M
+// x 20 reference tables. One REPL has pandas 3 with Arrow strings and polars. Then another REPL has pandas with object
+// strings. They run one at a time, because each holds several GB. Columns: 1 is f64 (NaN), 2 is str_hi.
 // =================================================================================================
 
 export async function runPythonSortBench(api: VarPaneApi, repo: string, rounds = 3): Promise<Record<string, unknown>> {

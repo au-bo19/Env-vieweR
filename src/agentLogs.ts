@@ -1,7 +1,7 @@
 /**
- * The log files in the log folder of Env vieweR, newest first, for "Show Agent Logs" in a remote window.
- * In a remote window, `revealFileInOS` looks on the local machine. Thus the command opens the logs in an
- * editor. This module does not import vscode.
+ * The log files in the log folder of Env vieweR, newest first, for "Show Agent Logs" in a remote window. In a remote
+ * window, `revealFileInOS` looks on the local machine. So the command opens the logs in an editor. This module does not
+ * import vscode.
  *
  * The folder contains the logs of the agents (`python-<pid>.log`, `julia-<pid>.log`, rotated to `.1`) and the
  * file of the Env vieweR output channel. The list does not include rotated files.

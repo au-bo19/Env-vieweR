@@ -1,6 +1,6 @@
 /**
- * Column geometry: widths, prefix sums, the visible range for horizontal virtualization, and the hit
- * test for resize handles. Pure functions, no DOM. It operates for thousands of columns (binary search).
+ * Column geometry: widths, prefix sums, the visible range for horizontal virtualization, and the hit test for resize
+ * handles. Pure functions, no DOM. It works for thousands of columns (binary search).
  */
 
 export const MIN_COL_W = 36;
@@ -10,9 +10,9 @@ export class ColumnLayout {
   /** The own widths of the columns (automatic or set by the user). */
   private w: Float64Array;
   /**
-   * The minimum widths while the filter row is open, so that the filter widget of each column is usable.
-   * A minimum increases the drawn width, not the own width of the column: when the filter row closes, each
-   * column gets its own width back.
+   * The minimum widths while the filter row is open, so that the filter widget of each column is usable. A minimum
+   * increases the drawn width, not the column's own width: when the filter row closes, each column gets its own width
+   * back.
    */
   private floor: Float64Array | null = null;
   /** x[c] is the left edge of column c in content pixels. x[n] is the total width. */
@@ -34,13 +34,13 @@ export class ColumnLayout {
     return this.x[this.w.length]!;
   }
 
-  /** The drawn width: the own width of the column, or its minimum while a minimum is set. */
+  /** The drawn width: the column's own width, or its minimum while a minimum is set. */
   width(c: number): number {
     const f = this.floor?.[c] ?? 0;
     return Math.max(this.w[c]!, f);
   }
 
-  /** The own width of the column, without the minimum. */
+  /** The column's own width, without the minimum. */
   ownWidth(c: number): number {
     return this.w[c]!;
   }

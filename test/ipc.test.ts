@@ -1,4 +1,4 @@
-// The IPC server, the handshake and the session registry, operated by the mock agent and by raw sockets.
+// The IPC server, the handshake and the session registry, driven by the mock agent and by raw sockets.
 import { afterEach, beforeEach, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import net from 'node:net';
@@ -204,7 +204,7 @@ describe('session registry with the mock agent', () => {
   });
 
   test('a stall without a busy event is still detected by the timeout', async () => {
-    // Block the agent without a busy event first: send the request, then the stall starts immediately after it.
+    // Block the agent without a busy event first: send the request, then the stall starts right after it.
     const p = s.conn.request('list_variables', {});
     await p; // warm up
     agent.control('run 800');
@@ -228,8 +228,8 @@ describe('session registry with the mock agent', () => {
     await until(() => s.state === 'idle' && s.varsGeneration === 1, 3000, 'idle and refreshed');
   });
 
-  // A sort or filter that is longer than busyTimeoutMs is not user code. No idle event comes after it, so a busy
-  // state that only an idle event ends would stay until the next command of the user.
+  // A sort or filter that is longer than busyTimeoutMs is not user code. No idle event comes after it, so a busy state
+  // that only an idle event ends would stay until the user's next command.
   test('a job longer than busyTimeoutMs does not make the session busy', async () => {
     const { result: v } = await s.conn.request('open_view', { path: [{ name: 'small' }] });
     agent.control('jobdelay 700');

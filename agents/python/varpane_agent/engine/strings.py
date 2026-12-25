@@ -1,8 +1,8 @@
 """The sort of Arrow strings.
 
-1. Skip the common prefix of the column: a sample gives a candidate. A threaded word-compare pass examines it.
-2. Make 8-byte big-endian keys with one gather: a numpy view of the data buffer with dtype ">u8" and
-   strides (1,) makes words[offsets] read the 8 bytes at each string start.
+1. Skip the column's common prefix: a sample gives a candidate. A threaded word-compare pass checks it.
+2. Make 8-byte big-endian keys with one gather. With a numpy view of the data buffer (dtype ">u8", strides (1,)),
+   words[offsets] reads the 8 bytes at each string start.
 3. Sample-sort the keys (sort.sample_argsort).
 4. Refine the tie runs in the task of each bucket, 8 bytes in each round, as one unstable sort of (run, key
    rank, position) packed into 64 bits. The function skips the rounds where the 8 bytes of a run are all equal.
@@ -10,9 +10,9 @@
 5. After 32 bytes, complete the sort with a full comparison of the remaining bytes (the stable sort of Python on bytes).
 6. Complete runs whose strings are different only in NULs at the end are ordered by length.
 
-A descending sort inverts each key (and reverses the full comparison and the length order), so that ties
-stay in row order. All steps operate on the positions 0..m-1 of the rows to sort (all rows, or a subset,
-for example the present rows or one tie run of an earlier key). `R` maps positions to row numbers.
+A descending sort inverts each key (and reverses the full comparison and the length order), so that ties stay in row
+order. All steps work on the positions 0..m-1 of the rows to sort (all rows, or a subset, for example the present rows
+or one tie run of an earlier key). `R` maps positions to row numbers.
 """
 from __future__ import annotations
 
@@ -91,7 +91,7 @@ class StrCol:
 
 
 def common_prefix(job: Job, col: StrCol, sample: int = 4096) -> int:
-    """The bytes that all strings share, from a sample, examined over all rows in parallel (a minimum value)."""
+    """The bytes that all strings share, from a sample, checked over all rows in parallel (a minimum value)."""
     np = np_mod()
     m = col.m
     if m == 0:
@@ -207,10 +207,10 @@ def _refine_batch(perm: Any, rs: Any, col: StrCol, level: int) -> Any:
 
 
 def _full_compare(perm: Any, runs: Any, col: StrCol, level: int) -> None:
-    """Sorts each run by its bytes from base + 8 * level on, then by length (the byte order is the UTF-8 order).
-    The sort of Python is stable, also with reverse=True. The length is important when strings that tie on all
-    words with zero padding end before this offset: they are different only in NUL bytes at the end ("a" and
-    "a\0"), and the shorter string is a prefix of the longer string."""
+    """Sorts each run by its bytes from base + 8 * level on, then by length (the byte order is the UTF-8 order). The
+    sort of Python is stable, also with reverse=True. The length matters when strings that tie on all words with zero
+    padding end before this offset. They differ only in NUL bytes at the end ("a" and "a\0"), so the shorter string is a
+    prefix of the longer one."""
     off = col.base + 8 * level
     for s, e in runs.tolist():
         pp = perm[s:e].tolist()
@@ -297,8 +297,8 @@ def string_order(job: Job, col: ArrowStr, desc: bool, rows: Any, want_runs: bool
         R = None
         miss = np.zeros(0, np.int32)
     elif rows is None:
-        # The present rows and the missing rows, made as int32 slice by slice, and the flags removed before
-        # the sort: arange(n) and the flags next to the keys added 5 B/row to the peak (22 B/row on the 30M
+        # The present rows and the missing rows, made as int32 slice by slice, with the flags removed before the sort.
+        # When arange(n) and the flags stayed next to the keys, they added 5 B/row to the peak (22 B/row on the 30M
         # str_hi column, with 3% missing, against the limit of 20).
         ok = arr.is_valid().to_numpy(zero_copy_only=False)
         R, miss = _rows_where(ok, True), _rows_where(ok, False)

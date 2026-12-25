@@ -1,7 +1,7 @@
 /**
- * A decoded tile with memoized cell text. Pure functions, no DOM. The typed arrays of the page view the frame
- * buffer that the extension sent. Nothing is copied. The tile memoizes the formatted string of each cell the
- * first time the grid draws it, and it reports their estimated size, so that the cache can count it.
+ * A decoded tile with memoized cell text. Pure functions, no DOM. The typed arrays of the page view the frame buffer
+ * that the extension sent, without a copy. The tile memoizes the formatted string of each cell the first time the grid
+ * draws it. It reports the estimated size of these strings, so that the cache can count it.
  */
 import type { ColumnInfo } from '../../../protocol/types.ts';
 import { isTruncated, type DecodedColumn, type DecodedPage } from '../../../protocol/page.ts';

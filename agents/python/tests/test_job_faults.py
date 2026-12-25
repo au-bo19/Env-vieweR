@@ -1,16 +1,15 @@
-"""Fault injection for jobs, in this process: the threads of the agent over a fake extension, with stdout,
-stderr and all exception hooks captured (nothing can reach them), and the engine alone. The kernel cases are
-in test_kernel_faults.py.
+"""Fault injection for jobs, in this process: the agent's threads over a fake extension, with stdout, stderr and all
+exception hooks captured (nothing can reach them), and the engine alone. The kernel cases are in test_kernel_faults.py.
 
 1. The table is replaced, freed, or changed in place during a sort and a filter: the replies stay valid (a
    permutation), and the session and the agent continue.
-2. The socket drops during a sort: the job stops, nothing goes out, and a new connection operates.
+2. The socket drops during a sort: the job stops, nothing goes out, and a new connection works.
 3. Cancel at each job phase (snapshot, first screen, sort, refine, filter, search, profile), and after the end.
 5. Hostile values: __lt__ that raises or hangs, mixed str/int/bytes, a str subclass with hostile methods.
-6. A busy session: the job stops and continues. The command of the user does not become slower.
+6. A busy session: the job stops and continues. The user's command does not become slower.
 7. Warnings in a job stay silent.
 8. A regex that takes a long time (Python re, a slow pattern on many rows) is cancelled between chunks.
-9. A new sort or filter replaces a running job: the view versions never go down, also if the old job ends late.
+9. A new sort or filter replaces a running job: the view versions never go down, even if the old job ends late.
 10. A cancel that comes before the job (or the waiting page) is known, at its end, and over a new connection.
 11. The thread pool: enough threads for the tasks, and a task that comes exactly when a thread times out.
 """
@@ -176,7 +175,7 @@ class Faults(unittest.TestCase):
         self.slow = 0.002
         rid = self.s.send_request("set_sort", {"view_id": vid, "keys": [{"col": 0, "desc": False, "nulls_last": True}]})
         a = self.ns["a"]
-        for _ in range(20):  # the code of the user writes into the array while the sort reads it
+        for _ in range(20):  # the user's code writes into the array while the sort reads it
             a[np.random.default_rng().integers(0, self.N, 50000)] = np.random.default_rng().random(50000)
             time.sleep(0.005)
         h = self.s.wait_response(rid, 60).header
@@ -403,7 +402,7 @@ class Faults(unittest.TestCase):
         self.slow = 0.003
         rid = self.s.send_request("set_sort", {"view_id": vid, "keys": [{"col": 0, "desc": False, "nulls_last": True}]})
         time.sleep(0.05)  # the job runs
-        self.busy.set()  # the command of the user starts: the job stops at its next chunk
+        self.busy.set()  # the user's command starts: the job stops at its next chunk
         time.sleep(0.05)
         during = min(command() for _ in range(3))
         v = self.service.views.views[vid]
@@ -443,8 +442,8 @@ class Faults(unittest.TestCase):
         # Each row is a different text of 1,500 characters: `.*x` tries it from each position (about 1 ms).
         self.ns["r"] = pd.DataFrame({"s": pd.Series([f"{i:05}" + "a" * 1500 for i in range(60000)], dtype=object)})
         vid = self.open("r")
-        # RE2 and Rust regex have no backtracking. Thus use the re of Python through a session without these
-        # libraries: remove them from the view of this agent.
+        # RE2 and Rust regex have no backtracking. So use the re of Python through a session without these libraries:
+        # remove them from the view of this agent.
         saved = {m: sys.modules.pop(m) for m in ("pyarrow", "polars") if m in sys.modules}
         try:
             _, e = self.req("set_filter", {"view_id": vid, "filters": [{"col": 0, "op": "regex", "text": "(a+)+$"}]})
@@ -466,7 +465,7 @@ class Faults(unittest.TestCase):
 
 class Gated:
     """A request on the Service whose job stops at two points until the test opens them: before its first chunk
-    (`begin`), and immediately after its first screen (`rest`, where a cancel cannot stop it)."""
+    (`begin`), and right after its first screen (`rest`, where a cancel cannot stop it)."""
 
     def __init__(self, service, method, params, begin_open=False):
         self.begin, self.rest, self.first, self.replied = (threading.Event() for _ in range(4))

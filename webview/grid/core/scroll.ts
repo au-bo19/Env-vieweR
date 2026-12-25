@@ -1,7 +1,7 @@
 /**
- * Logical scroll: the vertical position is a (fractional) row index, never pixels, because
- * 30M rows × 22 px would be more than the limit of approximately 32M pixels for a browser element. The
- * horizontal position is in pixels. The same thumb calculation serves the two scroll bars. Pure functions, no DOM.
+ * Logical scroll: the vertical position is a (fractional) row index, never pixels. 30M rows × 22 px would exceed the
+ * limit of about 32M pixels for a browser element. The horizontal position is in pixels. Both scroll bars use the same
+ * thumb calculation. Pure functions, no DOM.
  */
 
 /** The rows that fit fully in the body. Always 1 or more. */
@@ -25,9 +25,9 @@ export interface Thumb {
 }
 
 /**
- * The thumb geometry for a track of `trackLen` pixels that shows `visible` of `total` units at position
- * `pos` (0..maxPos). The thumb is never shorter than `minLen`. Thus, for 30M rows, its size does not show
- * the ratio, but its position still maps linearly to the row: firstRow = fraction × maxPos.
+ * The thumb geometry for a track of `trackLen` pixels that shows `visible` of `total` units at position `pos`
+ * (0..maxPos). The thumb is never shorter than `minLen`. So for 30M rows, its size does not show the ratio, but its
+ * position still maps linearly to the row: firstRow = fraction × maxPos.
  */
 export function thumb(trackLen: number, visible: number, total: number, pos: number, maxPos: number, minLen: number): Thumb {
   if (trackLen <= 0) return { start: 0, len: 0 };

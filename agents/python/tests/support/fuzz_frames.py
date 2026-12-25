@@ -1,10 +1,10 @@
 """The Python runner of the frame decoder fuzz test (test/fuzz/frames.ts writes the inputs).
 
 Usage: python fuzz_frames.py <inputs.jsonl> <outputs.jsonl>
-Each input line is {"id", "hex", "max"}. Each output line is {"id", "out", "ms"}, and "problem" when the
-chunk plans did not agree, an exception other than a FramingError occurred, the decoder kept more than
-max + 8 bytes, or one decode allocated more than 64 × the input + 1 MiB (tracemalloc, every 16th input).
-The canonical result is the one that test/fuzz/frames.ts prints (canon there).
+Each input line is {"id", "hex", "max"}. Each output line is {"id", "out", "ms"}. It also has "problem" in these cases:
+the chunk plans did not agree, an exception other than a FramingError occurred, the decoder kept more than max + 8
+bytes, or one decode allocated more than 64 × the input + 1 MiB (tracemalloc, every 16th input). The canonical result is
+the one that test/fuzz/frames.ts prints (canon there).
 """
 
 import json
@@ -79,8 +79,8 @@ def plans(n):
 
 
 def show(frames):
-    """The canonical form of the frames. Deep headers need a deeper stack than the decoder had: the limit
-    increases for this step only, so that the decoder itself runs with the default of Python, as in a session."""
+    """The canonical form of the frames. Deep headers need a deeper stack than the decoder had. The limit increases for
+    this step only, so the decoder itself runs with the default of Python, as in a session."""
     old = sys.getrecursionlimit()
     sys.setrecursionlimit(max(old, 20000))
     try:

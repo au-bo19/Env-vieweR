@@ -1,9 +1,9 @@
 """The session part of the soak test (src/dev/soak.ts).
 
 The driver types one line for each action into a Python session (terminal REPL, Native REPL, notebook cell):
-`import soak as _sk` one time, then `_sk.<helper>(globals(), ...)`. The helpers never raise: if an exception
-reaches the session, the driver did not cause it, and the soak test counts it. Each variable that the driver
-makes has a name sk_*. The reference tables are ref_pandas, ref_polars and nr_pandas (5M x 20, bench/frames.py).
+`import soak as _sk` once, then `_sk.<helper>(globals(), ...)`. The helpers never raise: if an exception reaches the
+session, the driver did not cause it, and the soak test counts it. Each variable that the driver makes has a name sk_*.
+The reference tables are ref_pandas, ref_polars and nr_pandas (5M x 20, bench/frames.py).
 """
 import gc
 import json
@@ -117,14 +117,14 @@ def reset(g):
 
 
 def probe(g, path):
-    """The one-line liveness probe: writes the data that the driver examines (an exception left in the session,
-    the errors of the helpers of the driver) to `path`, from the thread of the session."""
+    """The one-line liveness probe: writes the data that the driver checks (an exception left in the session, the errors
+    of the driver's helpers) to `path`, from the session's thread."""
     last = getattr(sys, "last_exc", None) or getattr(sys, "last_value", None)
     with open(path + ".tmp", "w", encoding="utf-8") as f:
         json.dump({"pid": os.getpid(), "last": None if last is None else repr(last)[:500],
                    "helperErrors": g.get("_sk_errors", [])[:20], "t": time.time()}, f)
     os.replace(path + ".tmp", path)
-    # Reported one time: the next probe sees only the exceptions and helper errors that occurred after this probe.
+    # Reported once: the next probe sees only the exceptions and helper errors that occurred after this probe.
     g.pop("_sk_errors", None)
     for a in ("last_exc", "last_value", "last_type", "last_traceback"):
         if getattr(sys, a, None) is not None:

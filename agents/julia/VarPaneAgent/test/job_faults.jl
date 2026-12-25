@@ -2,12 +2,12 @@
 # and fx_*). The REPL part is test/julia-faults.test.ts, and the kernel part is kernel.jl.
 #
 # 1. A user thread resizes the table, gives it a new value or frees it during a snapshot, a sort and a filter.
-# 2. The socket drops during a sort: the job stops, nothing goes out, and a new connection operates.
+# 2. The socket drops during a sort: the job stops, nothing goes out, and a new connection works.
 # 3. Cancel at each job phase, and after the completion.
 # 5. Hostile values: the engine never calls an isless, == or hash that throws or loops. Vector{Any}.
-# 6. A busy session: the job stops. The command of the user takes the same time as alone (within 5%).
+# 6. A busy session: the job stops. The user's command takes the same time as alone (within 5%).
 # 8. A regex that backtracks: the match limit of PCRE gives BAD_REQUEST. The user can cancel a slow regex.
-# 9. A new sort or filter replaces a running job: the view versions never go down, also if the old job ends late.
+# 9. A new sort or filter replaces a running job: the view versions never go down, even if the old job ends late.
 # 10. All orders of a cancel, a job, a waiting page and a closed connection: one reply for each request. The test
 #     calls the reader (dispatch) and the worker by hand, so it gives the order of all steps.
 
@@ -51,8 +51,8 @@ open6f(s, name) = exec(s, "open_view"; path=np(name))[1]["view_id"]
 jobof(s, rid) = lock(() -> get(s.inflight, rid, nothing), s.ilock)
 
 """
-A request whose job stops at two points until the test opens them: before its first chunk (`start`), and
-immediately after its first screen (`rest`, where a cancel cannot stop it).
+A request whose job stops at two points until the test opens them: before its first chunk (`start`), and right after its
+first screen (`rest`, where a cancel cannot stop it).
 """
 struct Gated6
     start::Base.Event
@@ -255,7 +255,7 @@ end
             @test call6f(s, "column_profile"; view_id=vid, col=c, kind="levels") == (:error, "UNSUPPORTED")
         end
         r = call6f(s, "set_filter"; view_id=vid, filters=Any[], search=Dict{String,Any}("text" => "12"))
-        @test r isa Dict && r["nrows_visible"] == 1  # only x == 12. The search does not examine the object columns
+        @test r isa Dict && r["nrows_visible"] == 1  # only x == 12. The search does not check the object columns
         @test call6f(s, "set_sort"; view_id=vid, keys=Any[Dict{String,Any}("col" => 2, "desc" => true, "nulls_last" => true), K6(0)[1]]) == (:error, "UNSUPPORTED")
         @test EVIL_CALLS[] == 0
     end
@@ -279,7 +279,7 @@ end
         alone = minimum(first(command()) for _ in 1:5)
         rid, ctx, r = start6(s, "set_sort"; view_id=vid, keys=K6(0))
         sleep(0.03)
-        busy[] = true          # the command of the user starts: the job stops at its next chunk
+        busy[] = true          # the user's command starts: the job stops at its next chunk
         sleep(0.05)
         during = minimum(first(command()) for _ in 1:5)
         @test isempty(ctx.replies)   # stopped, not complete

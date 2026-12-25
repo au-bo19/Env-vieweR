@@ -1,4 +1,4 @@
-// Writes sample cells of the reference generator of the mock as JSON, for agents/python/tests/test_fixture.py.
+// Writes sample cells of the mock's reference generator as JSON, for agents/python/tests/test_fixture.py.
 import { cell, CYCLE, mix, type ColKind } from '../../../mock/table.ts';
 
 const kinds: ColKind[] = ['id', ...CYCLE];

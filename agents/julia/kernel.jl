@@ -1,13 +1,13 @@
-# Env vieweR in an IJulia kernel. The snippet of the Jupyter bridge, sent through executeCode of the Jupyter
-# extension, includes this file into a temporary module and calls its value with the URI of the notebook:
+# Env vieweR in an IJulia kernel. The Jupyter bridge sends a snippet through executeCode of the Jupyter extension. The
+# snippet includes this file into a temporary module and calls its value with the URI of the notebook:
 #
 #   let f = joinpath(get(ENV, "VARPANE_AGENT_DIR", ""), "julia", "kernel.jl"); haskey(ENV, "VARPANE_IPC") && isfile(f) &&
 #       try; Base.invokelatest(Base.include(Module(), f), "<document uri>"); catch; end; end; nothing
 #
 # The function
-# 1. puts back the execution count of IJulia: IJulia counts each request that is not silent as a cell
-#    (`n += 1`), so the next cell of the user would show a skipped number. The function does this only when
-#    IJulia._default_kernel has an Int field `n` (IJulia 1.34). `ans` becomes `nothing` (accepted).
+# 1. puts back the execution count of IJulia: IJulia counts each request that is not silent as a cell (`n += 1`), so the
+#    user's next cell would show a skipped number. The function does this only when IJulia._default_kernel has an Int
+#    field `n` (IJulia 1.34). `ans` becomes `nothing` (accepted).
 # 2. loads the agent as bootstrap.jl does (load.jl), and starts it in kernel mode with the link ID.
 # The function defines nothing in Main and prints nothing.
 let L = Base.include(Module(), joinpath(@__DIR__, "load.jl"))

@@ -1,6 +1,6 @@
 /**
- * Editor links: the session that belongs to the active editor. The rules are in this module, which does not
- * import vscode, so that Node tests can examine them. src/sessions/linksVscode.ts gives them the events of VS Code.
+ * Editor links: the session that belongs to the active editor. The rules are in this module, which does not import
+ * vscode, so that Node tests can cover them. src/sessions/linksVscode.ts gives them the events of VS Code.
  *
  * | Editor                                   | Linked session                                           |
  * | Notebook (jupyter-notebook)              | the session whose link ID is the URI of the document     |

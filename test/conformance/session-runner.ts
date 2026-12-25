@@ -1,7 +1,7 @@
 /**
- * The session conformance runner: it acts as the extension in front of one connected agent and examines each step of
- * protocol/conformance/session/cases.json. It also validates each frame that the agent sends against the
- * generated JSON Schema. protocol/README.md documents the matcher rules.
+ * The session conformance runner: it acts as the extension in front of one connected agent and checks each step of
+ * protocol/conformance/session/cases.json. It also validates each frame that the agent sends against the generated JSON
+ * Schema. protocol/README.md documents the matcher rules.
  */
 import fs from 'node:fs';
 import path from 'node:path';

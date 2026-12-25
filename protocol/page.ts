@@ -257,9 +257,9 @@ const isRef = (x: unknown): x is BufRef => !!x && typeof x === 'object' && isCou
 const hasOwn = (o: object, k: unknown) => typeof k === 'string' && Object.prototype.hasOwnProperty.call(o, k);
 
 /**
- * Checks the shape of the page header before the decoder reads anything. Without this check, incorrect
- * headers caused TypeError and RangeError inside the decoder, and an encoding with the name "constructor"
- * found a property of Object. The agents are trusted, but an error in an agent must end as PageFormatError.
+ * Checks the shape of the page header before the decoder reads anything. Without this check, wrong headers caused
+ * TypeError and RangeError inside the decoder, and an encoding with the name "constructor" found a property of Object.
+ * The agents are trusted, but an error in an agent must end as PageFormatError.
  */
 function checkHeader(h: PageHeader): void {
   const bad = (what: string) => { throw new PageFormatError(`page header: ${what}`); };
@@ -343,7 +343,7 @@ export const isTruncated = (c: DecodedColumn, i: number) => !!c.truncated && (c.
 /**
  * A cell as a JSON value, in the form of the conformance cases:
  * null for a missing value, 64-bit integers as decimal strings, NaN and infinities as "NaN", "Infinity" and
- * "-Infinity", categoricals as their level, booleans, and strings (which the agent can cut).
+ * "-Infinity", and categoricals as their level. Booleans and strings stay as they are (the agent can cut strings).
  */
 export function cellToJson(c: DecodedColumn, i: number): string | number | boolean | null {
   if (!isPresent(c, i)) return null;

@@ -1,10 +1,9 @@
 /**
- * Integration checks on real sessions (a Python REPL with pandas and polars, a Julia REPL with a
- * DataFrame). This module is the equivalent of sortChecks.ts on the mock. It examines a header sort with
- * its first screen, a filter from the filter row, the search, TOO_LARGE as a sentence (the memory reader of
- * the session is patched to report little memory), and the re-apply after the variable gets a new value
- * (automatic after a quick sort, the Reapply note after a slow sort). The user actions go through the code
- * paths of the webview (the `act` of the probe).
+ * Integration checks on real sessions (a Python REPL with pandas and polars, a Julia REPL with a DataFrame). This
+ * module is the equivalent of sortChecks.ts on the mock. It checks a header sort with its first screen, a filter from
+ * the filter row, the search, and TOO_LARGE as a sentence (the session's memory reader is patched to report little
+ * memory). It also checks the re-apply after the variable gets a new value: automatic after a quick sort, or the
+ * Reapply note after a slow sort. The user actions go through the webview's code paths (the `act` of the probe).
  */
 import type { GridAction, GridSnapshot } from '../../webview/shared/messages.ts';
 import { waitForSnapshot, type OpenedTable } from './gridBench.ts';
@@ -19,8 +18,8 @@ async function actAndWait(t: OpenedTable, act: GridAction | null, pred: (s: Grid
 }
 
 /**
- * The data of the relay about the last sort, in ms from the time when set_sort went out: the first_screen
- * event of the agent, its reply, and the first pages that the grid asked for after that (request, reply).
+ * The relay's data about the last sort, in ms from the time when set_sort went out. It has the agent's first_screen
+ * event, its reply, and the first pages that the grid asked for after that (request, reply).
  */
 export function sortTraceMs(t: OpenedTable): Record<string, unknown> {
   const s = t.panel.relay.sortTrace;
@@ -29,10 +28,9 @@ export function sortTraceMs(t: OpenedTable): Record<string, unknown> {
 }
 
 /**
- * npm run bench:sort: header clicks on `col`, end to end. Each round clicks three times (ascending,
- * descending, then no sort). For the two sorts, it records the time from the click to the first complete
- * frame of the new version (sortClickToPaintMs of the grid), and the request-to-response time of the full
- * sort in the relay.
+ * npm run bench:sort: header clicks on `col`, end to end. Each round clicks three times (ascending, descending, then no
+ * sort). For both sorts, it records the time from the click to the first complete frame of the new version
+ * (sortClickToPaintMs of the grid). It also records the request-to-response time of the full sort in the relay.
  */
 export async function measureHeaderSorts(t: OpenedTable, col: number, rounds: number): Promise<Record<string, unknown>> {
   const clickToPaint: number[] = [];
@@ -71,7 +69,7 @@ export interface RealSortSpec {
   narrowText: string;
   searchText: string;
   counts?: { filter: number; narrow: number; search: number };
-  /** Session code: make the memory reader report approximately 1 GB + 1 MB of 16 GB as available, and undo it. */
+  /** Session code: make the memory reader report about 1 GB + 1 MB of 16 GB as available, and undo it. */
   tooLargeOn?: string;
   tooLargeOff?: string;
   /** Session code to send. */
@@ -159,7 +157,7 @@ export async function runRealSortChecks(t: OpenedTable, spec: RealSortSpec, out:
     spec.send(spec.tooLargeOff);
     res.tooLarge = { error: tl.snap?.errorText, keys: tl.snap?.sortKeys };
     check(`${L}: TOO_LARGE is a sentence ("${tl.snap?.errorText ?? ''}") and the sort stays as it was`,
-      tl.ok && /^Sorting needs about [\d.,]+ (MB|GB); [\d.,]+ (MB|GB) is available\.$/.test(tl.snap?.errorText ?? '') && keysOf(tl.snap) === `[[${spec.numCol},false]]`, res.tooLarge);
+      tl.ok && /^Sorting needs about [\d.,]+ (MB|GB), but only [\d.,]+ (MB|GB) is available\.$/.test(tl.snap?.errorText ?? '') && keysOf(tl.snap) === `[[${spec.numCol},false]]`, res.tooLarge);
     await sleep(1500);
   }
 
@@ -179,7 +177,7 @@ export async function runRealSortChecks(t: OpenedTable, spec: RealSortSpec, out:
       res.autoReapply = { sortMs: quickMs, ok: auto.ok, ms: auto.ms, stale: auto.snap?.stale };
       check(`${L}: a quick sort (${Math.round(quickMs)} ms) is re-applied by itself after the variable is rebound`,
         s1.ok && quickMs < 500 && auto.ok, res.autoReapply);
-      // A slow sort (its recorded time is set above 500 ms): the bar shows "Data changed — Reapply".
+      // A slow sort (its recorded time is set above 500 ms): the bar shows "Data changed: Reapply".
       r.panel.relay.timing.sortMs = 900;
       spec.send(spec.reapply.rebind);
       const note = await waitForSnapshot(r.panel, (s) => s.stale === 'data_changed' && s.reapply === true, 30000);
@@ -187,7 +185,7 @@ export async function runRealSortChecks(t: OpenedTable, spec: RealSortSpec, out:
       const re = await actAndWait(r, { kind: 'reapply' }, (s) => r.panel.relay.epoch !== e1 && s.initialized && !s.stale
         && keysOf(s) === `[[${spec.numCol},false]]` && s.firstPaintAt !== null, 60000);
       res.noteReapply = { note: note.ok, reapply: re.ok, ms: re.ms };
-      check(`${L}: after a slow sort the bar says "Data changed — Reapply", and Reapply sorts the new value`, note.ok && re.ok, res.noteReapply);
+      check(`${L}: after a slow sort the bar says "Data changed: Reapply", and Reapply sorts the new value`, note.ok && re.ok, res.noteReapply);
 
       // 6. A change in place gives no event. Enter applies the same filter again, and a sort applies it by itself.
       const change = async (add: number) => {

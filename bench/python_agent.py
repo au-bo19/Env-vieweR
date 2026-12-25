@@ -6,7 +6,7 @@ Run it in a venv with pandas, polars, numpy and pyarrow (bench/.venv or .venvs/p
 pandas 2 / polars 1). The reference table is the standard-v1 generator at 30M x 20 (id, then float64 with
 NaN, strings with many and with few distinct values and with missing values, int64, tz datetime,
 categorical, bool, nullable int64, date, int32, repeated). The benchmark measures each table in two ways:
-- agent: Service.handle (the request handler) in this process, timed around the call;
+- agent: Service.handle (the request handler) in this process, timed around the call.
 - round trip: through the real named pipe / Unix socket, with the agent threads in this process and a fake
   extension that reads the reply (tests/support/fake_extension.py).
 """

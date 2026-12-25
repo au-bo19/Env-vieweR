@@ -1,11 +1,10 @@
 /**
- * The reference engine for sorts, filters, search and column profiles. It defines the behavior that
- * all agents must have. gen-cases.ts uses it to calculate the expected answers of the conformance
- * cases, and the mock agent uses it to evaluate its filters and search. The code is clear, not fast:
- * a comparator sort and a predicate for each row.
+ * The reference engine for sorts, filters, search and column profiles. It defines the behavior that all agents must
+ * have. gen-cases.ts uses it to compute the expected answers of the conformance cases, and the mock agent uses it to
+ * evaluate its filters and search. The code is clear, not fast: a comparator sort and a predicate for each row.
  *
  * Order:
- * - ascending by value. `desc` reverses only the values. Ties keep their row order in the two directions.
+ * - ascending by value. `desc` reverses only the values. Ties keep their row order in both directions.
  * - NaN comes after all numbers, then missing values (`nulls_last`). `nulls_last: false` puts missing values first, then NaN.
  * - -0.0 is equal to 0.0. Strings compare by code point (UTF-8 byte order), not by locale and not by UTF-16 unit.
  * - booleans: false before true. Categoricals: in level order (by code).
@@ -184,8 +183,8 @@ export function parseDateQuery(text: string): number | undefined {
 }
 
 /**
- * A numeric search query: the value as a float, the integer that it is equal to (if it is an integer), and
- * the half width of the rounding interval at the precision of the query: `3.14` matches [3.135, 3.145).
+ * A numeric search query: the value as a float, the integer that it is equal to (if it is an integer), and the half
+ * width of the rounding interval. The precision of the query gives this interval: `3.14` matches [3.135, 3.145).
  */
 export interface NumberQuery { q: number; int: bigint | null; half: number }
 export function parseNumberQuery(text: string): NumberQuery | undefined {
@@ -314,7 +313,7 @@ function compileFilter(t: RefTable, f: Filter): Pred {
   }
 }
 
-/** The predicate of a global search: a match in a searchable column is sufficient. Null when no column is searchable. */
+/** The predicate of a global search: a match in a searchable column is enough. Null when no column is searchable. */
 export function compileSearch(t: RefTable, s: SearchSpec): Pred | null {
   const preds: Pred[] = [];
   const num = parseNumberQuery(s.text);
@@ -351,8 +350,8 @@ export function compileSearch(t: RefTable, s: SearchSpec): Pred | null {
 }
 
 /**
- * The predicate of a filter set: all filters and the search must pass (AND). Null when there is
- * nothing to filter (no filters and no search text). Throws RefError for incorrect filters.
+ * The predicate of a filter set: all filters and the search must pass (AND). Null when there is nothing to filter (no
+ * filters and no search text). Throws RefError for wrong filters.
  */
 export function compileRowFilter(t: RefTable, filters: unknown, search?: unknown): Pred | null {
   if (!Array.isArray(filters)) throw new RefError('BAD_REQUEST', 'Invalid params: filters must be an array.');

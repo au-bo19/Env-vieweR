@@ -8,10 +8,10 @@ memory_status() -> dict with
   details     the raw values
 
 Windows: GlobalMemoryStatusEx (ullAvailPhys, and ullAvailPageFile = the commit that is left), and the limits
-          of the Job Object of the process (QueryInformationJobObject with a NULL handle), minus the commit of
-          the process (and of the job, through JobObjectMemoryUsageInformation when it is available).
-          The python.exe of a venv is a launcher that puts the interpreter in its own job, which hides the
-          limit of an outer job: the MemoryError safety net covers that case.
+          of the Job Object of the process (QueryInformationJobObject with a NULL handle), minus the commit of the
+          process (and of the job, through JobObjectMemoryUsageInformation when it is available). The python.exe of a
+          venv is a launcher that puts the interpreter in its own job, which hides the limit of an outer job. The
+          MemoryError safety net covers that case.
 Linux:   MemAvailable of /proc/meminfo. The cgroup v2 memory.max / memory.current of the cgroup of this process
           and its parents (or v1 memory.limit_in_bytes / memory.usage_in_bytes), with inactive_file counted
           as reclaimable. (Tested on fake trees only.)
@@ -216,9 +216,9 @@ def memory_status():
 
 
 def budget(status=None, reserve_min=None, reserve_frac=None):
-    """The memory that an operation can allocate: the available memory minus the reserve, which is the larger of
-    1 GB and 10% of the RAM or of the limit, or the envViewer.memoryReserveMB setting when it is set (config.py).
-    Returns (budget, reserve, status)."""
+    """The memory that an operation can allocate: the available memory minus the reserve. The reserve is the
+    envViewer.memoryReserveMB setting when it is set (config.py). Otherwise it is the larger of 1 GB and 10% of the RAM
+    or of the limit. Returns (budget, reserve, status)."""
     s = status or memory_status()
     fixed = config.MEMORY_RESERVE_BYTES
     if fixed > 0 and reserve_min is None and reserve_frac is None:

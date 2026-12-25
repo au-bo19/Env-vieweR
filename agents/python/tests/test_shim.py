@@ -1,5 +1,5 @@
-"""The bootstrap shim: inactive without VARPANE_IPC, never for scripts. It chains the real sitecustomize
-(with its errors), and it continues to operate with a broken agent directory (safety rule 12)."""
+"""The bootstrap shim: inactive without VARPANE_IPC, never for scripts. It chains the real sitecustomize (with its
+errors), and it keeps working with a broken agent directory (safety rule 12)."""
 
 import os
 import subprocess
@@ -106,7 +106,7 @@ class ShimTest(unittest.TestCase):
                 VARPANE_LOG_DIR=os.path.join(self.tmp, "logs"))
         self.assertIn(b"value 1", r.stdout)
         self.assertNotIn(b"Traceback", r.stderr)
-        # The agent loaded and wrote its new tries to the file, not to the terminal.
+        # The agent loaded and wrote its retries to the file, not to the terminal.
         self.assertTrue(os.listdir(os.path.join(self.tmp, "logs")))
 
 

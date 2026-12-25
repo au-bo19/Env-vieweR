@@ -1,6 +1,6 @@
-# Kernel mode: start(:kernel) with a fake IJulia module (its hook lists and push/pop functions, as IJulia 1.34 has
-# them), the events of the hooks and their safety, the new link, and the detection of an IJulia kernel launch in
-# load.jl. Uses the FakeExt helpers from faults.jl.
+# Kernel mode: start(:kernel) with a fake IJulia module, which has the hook lists and push/pop functions of IJulia 1.34.
+# The tests cover the events of the hooks and their safety, the new link, and the detection of an IJulia kernel launch
+# in load.jl. Uses the FakeExt helpers from faults.jl.
 
 module FakeIJulia
 const _preexecute_hooks = Function[]
@@ -18,9 +18,9 @@ run_hooks(v) = foreach(invokelatest, v)
 end
 
 """
-Waits until the agent read the welcome. fx_accept! returns after it wrote the welcome, and the agent discards
-the events that it put in the queue before its reader set its connection (by design: the extension gets the
-list when a session connects). Thus a hook that fired earlier would send nothing.
+Waits until the agent read the welcome. fx_accept! returns after it wrote the welcome. The agent discards the events
+that it queued before its reader set its connection. This is by design, because the extension gets the list when a
+session connects. So a hook that fired earlier would send nothing.
 """
 function wait_welcomed(a; timeout=10.0)
     timedwait(() -> a.welcomed[], timeout; pollint=0.005) === :ok || error("the agent was not welcomed within $timeout s")
@@ -84,7 +84,7 @@ end
             @test [v["name"] for v in fx_response(fx, 1).header["result"]["vars"]] == ["x"]
             # The same link again: the same agent.
             @test VA.start(:kernel; ns=ns, ipc=path, token=token, ijulia=IJ, link_id="file:///c%3A/w/a.ipynb") === a
-            # Hooks never throw, also when the queues of the agent are gone.
+            # Hooks never throw, even when the agent's queues are gone.
             trace("  step: hooks with closed queues")
             close(a.q)
             close(a.events)

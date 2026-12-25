@@ -1,9 +1,9 @@
 // "Env vieweR: Attach to Session…" end to end: REPLs that started without VARPANE_* variables (a terminal that
 // opened before Env vieweR) in a hidden real console (Windows). The test types the same line that the command types,
 // with a real single-use attach file, and makes sure that:
-//   - a session connects, with the expected kind and frontend;
-//   - the attach file is gone (the agent deleted it);
-//   - the REPL printed nothing: the next prompt comes directly after the typed line;
+//   - a session connects, with the expected kind and frontend.
+//   - the attach file is gone (the agent deleted it).
+//   - the REPL printed nothing: the next prompt comes right after the typed line.
 //   - the session lists the namespace of the REPL.
 import { after, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -45,7 +45,7 @@ async function attachCase(opts: {
   start: (srv: { path: string; token: string }) => ConsoleRepl;
   language: 'python' | 'julia';
   prompt: string;
-  /** The prompt that must come immediately after the attach line. */
+  /** The prompt that must come right after the attach line. */
   nextPrompt: string;
   kind: string;
   frontend: string;

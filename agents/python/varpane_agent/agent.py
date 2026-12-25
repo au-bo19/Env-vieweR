@@ -1,11 +1,11 @@
-"""The agent: the connection, the new connection with backoff, the reader and worker threads, and events.
+"""The agent: the connection, reconnects with backoff, the reader and worker threads, and events.
 
 Threads (all are daemons. Each body catches BaseException, so nothing reaches threading.excepthook):
 - varpane-io: connects, does the handshake, reads frames. Replies to `cancel` immediately, and with `BUSY`
   when user code runs (the frame check). Puts all other requests in a queue.
-- varpane-worker: runs the requests one at a time and sends events. Reads user objects only after the
-  frame check shows that the session is idle, and checks again before the reply: if the user typed a
-  command in the meantime, the worker discards the result and replies with BUSY.
+- varpane-worker: runs the requests one at a time and sends events. It reads user objects only after the frame check
+  shows that the session is idle, and it checks again before the reply. If the user typed a command in the meantime, the
+  worker discards the result and replies with BUSY.
 - Jobs (engine/jobs.py): sorts, filters, profiles and size estimates run on their own threads. The
   request stays in progress (the handler returned DEFERRED), and the job replies to it. The worker makes the
   pages that waited for a job ("later") when the session is idle again.
@@ -80,7 +80,7 @@ class Agent:
         f, self.on_stop = self.on_stop, None
         if f is not None:
             try:
-                f()  # removes the hooks of the session
+                f()  # removes the session's hooks
             except BaseException:
                 pass
         c = self.conn
@@ -147,7 +147,7 @@ class Agent:
             reply = conn.recv().header
         except (ConnectionClosed, FramingError, OSError) as e:
             conn.close()
-            log.info(f"handshake failed ({e!r}); a wrong token or an extension that went away")
+            log.info(f"handshake failed ({e!r}): the token is wrong or the extension went away")
             return "no_welcome"
         finally:
             timer.cancel()
@@ -271,10 +271,10 @@ class Agent:
                 return
             result, parts = out
         except ProtoError as e:
-            # Without its traceback: if `err` kept the traceback (this frame, the frames of the handler and
-            # their locals, which include the table of the user), the traceback would form a cycle with it and
-            # keep the table alive until the cycle collector ran. The symptom was "data_changed" instead of
-            # "removed" after a TOO_LARGE sort and a new value for the frame.
+            # Without its traceback. The traceback holds this frame, the frames of the handler and their locals, which
+            # include the user's table. If `err` kept it, the two would form a cycle and keep the table alive until the
+            # cycle collector ran. The symptom was "data_changed" instead of "removed" after a TOO_LARGE sort and a new
+            # value for the frame.
             result, parts, err = None, None, e.with_traceback(None)
         except BaseException as e:
             self.stats["errors"] += 1

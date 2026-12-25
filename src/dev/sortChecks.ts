@@ -1,8 +1,8 @@
 /**
- * Integration checks of the grid against the mock agent with 30M rows: a header sort with its first
- * screen, the progress and Cancel, a filter and a narrower filter, the search, TOO_LARGE and TOO_SLOW as
- * sentences, the scroll of a sorted view with the frame checks, and the re-apply after a data change.
- * The user actions go through the code paths of the webview (the `act` of the probe).
+ * Integration checks of the grid against the mock agent with 30M rows. They cover a header sort with its first screen,
+ * the progress and Cancel, a filter and a narrower filter, and the search. They also cover TOO_LARGE and TOO_SLOW as
+ * sentences, the scroll of a sorted view with the frame checks, and the re-apply after a data change. The user actions
+ * go through the webview's code paths (the `act` of the probe).
  */
 import { AGENT_ERRORS } from '../../agents/mock/agentErrors.ts';
 import { errorText } from '../../webview/shared/errorText.ts';
@@ -86,7 +86,7 @@ export async function runMockSortChecks(d: GridBenchDeps, res: Record<string, un
     await sleep(100);
     const tl = await actAndWait(t, { kind: 'clickHeader', col: 3 }, (s) => !!s.errorText, 10000);
     check('TOO_LARGE is shown as a sentence and the header goes back',
-      tl.ok && tl.snap?.errorText === 'Sorting needs about 480 MB; 300 MB is available.' && keysOf(tl.snap) === '[[1,false]]', { error: tl.snap?.errorText, keys: tl.snap?.sortKeys });
+      tl.ok && tl.snap?.errorText === 'Sorting needs about 480 MB, but only 300 MB is available.' && keysOf(tl.snap) === '[[1,false]]', { error: tl.snap?.errorText, keys: tl.snap?.sortKeys });
     t.control('tooslow 45000');
     await sleep(100);
     const ts = await actAndWait(t, { kind: 'clickHeader', col: 3 }, (s) => s.jobText === 'Sorting would take about 45 seconds. Sort anyway?', 10000);
@@ -109,7 +109,7 @@ export async function runMockSortChecks(d: GridBenchDeps, res: Record<string, un
     const note = await waitForSnapshot(t.panel, (s) => s.stale === 'data_changed' && s.reapply === true, 10000);
     const e1 = t.panel.relay.epoch;
     const re = await actAndWait(t, { kind: 'reapply' }, (s) => t.panel.relay.epoch !== e1 && s.initialized && !s.stale && keysOf(s) === '[[3,false]]' && s.firstPaintAt !== null, 60000);
-    check('a slower one shows "Data changed — Reapply"; Reapply opens the view again with its sort', note.ok && re.ok,
+    check('a slower one shows "Data changed: Reapply"; Reapply opens the view again with its sort', note.ok && re.ok,
       { note: note.snap?.stale, reapply: note.snap?.reapply, keys: re.snap?.sortKeys, ms: re.ms });
 
     // 8. Each error code shows as a sentence in the real grid.

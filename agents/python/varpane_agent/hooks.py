@@ -95,7 +95,7 @@ class ReplHooks:
         self.frontend = "basic"
         self.pyrepl_seen = False      # the multiline_input wrapper ran
         self.pyrepl_wrapped = False
-        self.pyrepl_fallback = False  # _pyrepl without multiline_input: count each ps1 draw only one time
+        self.pyrepl_fallback = False  # _pyrepl without multiline_input: count each ps1 draw only once
         self.busy_seen = False
 
     def install(self) -> None:
@@ -158,12 +158,11 @@ class ReplHooks:
 
 
 class KernelHooks:
-    """The shell events of IPython: pre_run_cell is the busy event, post_run_cell is the idle event. The two fire
-    for each execution, also for failed executions, on the main thread. Used in kernels (ipykernel)
-    and for IPython in a terminal.
+    """The shell events of IPython: pre_run_cell is the busy event, post_run_cell is the idle event. Both fire on the
+    main thread for every execution, even a failed one. Used in kernels (ipykernel) and for IPython in a terminal.
 
-    IPython writes a traceback into the cell when a callback raises, so the two catch all exceptions. They
-    are bound one time, so that unregister finds the same objects."""
+    IPython writes a traceback into the cell when a callback raises, so both catch all exceptions. They are bound once,
+    so that unregister finds the same objects."""
 
     def __init__(self, shell: Any, on_idle: Callable[[], None], on_busy: Callable[[], None]) -> None:
         self.shell = shell
@@ -203,9 +202,8 @@ class KernelHooks:
                 pass
 
     def is_hidden(self, name: str, obj: Any) -> bool:
-        """The names of IPython: hidden while user_ns_hidden holds the same object. Thus `In`, `Out`, `exit`,
-        `get_ipython` and the `open` of ipykernel are hidden, and an `open = …` of the user
-        shows."""
+        """The names of IPython: hidden while user_ns_hidden holds the same object. So `In`, `Out`, `exit`,
+        `get_ipython` and the `open` of ipykernel are hidden, and an `open = …` of the user shows."""
         try:
             h = self.shell.user_ns_hidden
             return type(h) is dict and dict.get(h, name, _MISSING) is obj
@@ -243,9 +241,9 @@ class NativeReplHooks:
     """python_server.py (the Native REPL of the Python extension): wraps __main__.execute.
 
     A thread waits for `execute`. The server can call it before the wrap (the Python extension starts the server when
-    the user runs the first code, and an import can hold the GIL for a long time). Thus nothing here depends on
-    the time of the wrap: is_hidden looks at the origin of a value, and _follow_first finds an execution that
-    started before the wrap in the frames of the main thread, and sends its events."""
+    the user runs the first code, and an import can hold the GIL for a long time). So nothing here depends on the time
+    of the wrap. is_hidden looks at the origin of a value. _follow_first looks in the frames of the main thread for an
+    execution that started before the wrap, and sends its events."""
 
     def __init__(self, on_idle: Callable[[], None], on_busy: Callable[[], None]) -> None:
         self.on_idle = on_idle
@@ -268,7 +266,7 @@ class NativeReplHooks:
                 if d is not None and callable(d.get("execute")) and type(d.get("USER_GLOBALS")) is dict:
                     break
                 if late:
-                    log.warn("native repl: execute and USER_GLOBALS never appeared; not attached")
+                    log.warn("native repl: execute and USER_GLOBALS never appeared, so the agent did not attach")
                     return
                 time.sleep(0.01)
             self.server = d
@@ -304,8 +302,8 @@ class NativeReplHooks:
         """Sends the idle event for the first list. If `execute` (code) started before the wrap, sends its busy event,
         and the idle event when it returns. Stops when the server calls the wrapper.
 
-        The server can also have read the old `execute` and not called it yet. Thus there are some more checks, and the last
-        one always sends an idle event, for an execution that ran between two checks."""
+        The server can also have read the old `execute` and not called it yet. So there are some more checks, and the
+        last one always sends an idle event, for an execution that ran between two checks."""
         running = False
         checks, delay = 0, 0.01
         while checks <= 10:
@@ -325,7 +323,7 @@ class NativeReplHooks:
 
     def is_hidden(self, name: str, obj: Any) -> bool:
         """The names of the server (`input`): functions that the server module defines and holds under the same name.
-        The globals of a user function are USER_GLOBALS, thus user names always show, also an `import json` that gives the
+        The globals of a user function are USER_GLOBALS, so user names always show, even an `import json` that gives the
         same module as in the server."""
         return (type(obj) is types.FunctionType and obj.__globals__ is self.server
                 and self.server.get(name) is obj)

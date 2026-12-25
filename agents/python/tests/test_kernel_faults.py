@@ -1,7 +1,6 @@
 """Kernel fault injection, Python part: a real ipykernel started from the running interpreter (the scratch venvs
 .venvs/py314-kernel and .venvs/py39-kernel have ipykernel and jupyter_client. Elsewhere these tests do not run).
-test/support/kernel_client.py operates it in the same way as executeCode of the Jupyter extension, against
-the fake extension.
+test/support/kernel_client.py drives it the way executeCode of the Jupyter extension, against the fake extension.
 
 The test measures "No output" on IOPub: no stream, display_data, execute_result or error message for a request
 that Env vieweR caused (the injection snippet), nothing unexpected in user cells, and no output message without a
@@ -139,7 +138,7 @@ class InjectionIsSilent(KernelCase):
         for hidden in ("In", "Out", "exit", "quit", "get_ipython", "open"):
             self.assertNotIn(hidden, names)
         self.assertEqual(names, ["x"])
-        # The shim is on PYTHONPATH and stayed inactive: no agent before the snippet, and no agent started two times.
+        # The shim is on PYTHONPATH and stayed inactive: no agent before the snippet, and no agent started twice.
         self.inject()
         self.no_session()
         self.assertFalse(s.closed.is_set(), "the second injection must not replace the agent")
@@ -282,9 +281,9 @@ class WarningsFromAgentThreads(KernelCase):
 
     def test_pandas_future_warning_in_an_adapter(self):
         RESULTS["cases"] += 1
-        # A pandas deprecation inside DataFrame.memory_usage (which the adapter calls for the list), compiled
-        # with the file name of pandas. Thus find_stack_level of pandas assigns the warning to the first frame
-        # outside pandas, the adapter of the agent, as a real deprecation would.
+        # A pandas deprecation inside DataFrame.memory_usage (which the adapter calls for the list), compiled with the
+        # file name of pandas. So find_stack_level of pandas assigns the warning to the first frame outside pandas, the
+        # agent's adapter, as a real deprecation would.
         self.api_exec(self.PATCH)
         self.inject()
         s = self.ext.next_session(20)
@@ -297,7 +296,7 @@ class WarningsFromAgentThreads(KernelCase):
         time.sleep(0.3)
         everything = json.dumps(self.kernel.all_iopub())
         self.assertNotIn("VP_FUTURE", everything, "a warning raised on an agent thread reached a cell")
-        # The same warning from a call of the user shows, as without Env vieweR.
+        # The same warning from a user call shows, as without Env vieweR.
         r = self.cell("df.memory_usage()")
         self.assertIn("VP_FUTURE", json.dumps(r["outputs"]))
 

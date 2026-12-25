@@ -1,28 +1,27 @@
 """Previews of DuckDB relations (a provider of engine/lazy.py). DuckDB 2 only.
 
-A relation reads through the connection of the user: only that connection has its temporary tables, its registered
-Python objects and its uncommitted changes. This has these risks, and the agent prevents each one:
+A relation reads through the user's connection: only that connection has its temporary tables, its registered Python
+objects and its uncommitted changes. This has some risks, and the agent prevents each one:
 
-- An unfinished result on the connection. DuckDB 2 refuses the preview, and the result of the user stays complete.
-  DuckDB 1 runs the preview, and then silently cuts the unfinished result of the user after 2,048 rows. A relation of
-  DuckDB 1 gives no access to its connection, so the agent cannot examine it. Thus DuckDB 1 has no previews, and the
-  tab tells the reason (NoPreview).
-- An open transaction. A query that fails or stops aborts the transaction, with the changes of the user. Thus the
-  agent does not start a query in a transaction.
-- A source that can be read only one time (an Arrow stream). A preview would use it up. The agent refuses it.
-- DuckDB 2 refuses the work of the user on the connection while a query of the agent runs. Thus the agent stops its
-  query before a command of the user runs (give_back_connections). The basic REPL of Python tells the agent nothing
-  before a command, so there the agent finds the command some milliseconds later.
+- An unfinished result on the connection. DuckDB 2 refuses the preview, and the user's result stays complete. DuckDB 1
+  runs the preview, but it silently cuts the user's unfinished result after 2,048 rows. A relation of DuckDB 1 gives no
+  access to its connection, so the agent cannot check it. So DuckDB 1 has no previews, and the tab says why (NoPreview).
+- An open transaction. A query that fails or stops aborts the transaction, with the user's changes. So the agent does
+  not start a query in a transaction.
+- A source that can be read only once (an Arrow stream). A preview would use it up. The agent refuses it.
+- DuckDB 2 refuses the user's work on the connection while a query of the agent runs. So the agent stops its query
+  before a user command runs (give_back_connections). The basic REPL of Python does not signal the start of a command,
+  so there the agent notices the command a few milliseconds later.
 
-Stop: `interrupt()` of the connection. It stops all queries in some milliseconds, except in a Python function: the
-query then stops at the end of its batch. An interrupt before the start of a query has no effect, so the agent
-sends it again until the query stops.
+Stop: `interrupt()` of the connection. It stops all queries in a few milliseconds, except in a Python function: the
+query then stops at the end of its batch. An interrupt before the start of a query has no effect, so the agent sends it
+again until the query stops.
 
 The preview uses no data library: DuckDB gives Python values, and dates and times as integers (adapters/rows_.py).
 
-Estimate: DuckDB counts the rows and adds up the lengths of the text in one query. The quick mode does this only for a
-plan with scans, filters and projections of local data, when the session has no Python functions in DuckDB. The unit is
-that of polars and Arrow tables: the width of the values and the bytes of the text.
+Estimate: DuckDB counts the rows and adds up the lengths of the text in one query. The quick mode does this only for
+plans with scans, filters and projections of local data, and only when the session has no Python functions in DuckDB.
+The unit is that of polars and Arrow tables: the width of the values and the bytes of the text.
 """
 from __future__ import annotations
 
@@ -57,17 +56,17 @@ class NoPreview:
         raise unsupported(self.message)
 
 
-# ---- queries on the connection of the user -------------------------------------------------------------
+# ---- queries on the user's connection -------------------------------------------------------------
 
 class _Run:
-    """A query of the agent on a connection of the user."""
+    """A query of the agent on a user connection."""
     __slots__ = ("con", "done", "stopped", "given_back")
 
     def __init__(self, con: Any) -> None:
         self.con = con
         self.done = threading.Event()
         self.stopped = False
-        self.given_back = False  # a command of the user starts
+        self.given_back = False  # a user command starts
 
     def step(self) -> None:
         """Before each query: an interrupt between two queries has no effect."""
@@ -87,7 +86,7 @@ _runs: Set[_Run] = set()
 
 
 def give_back_connections() -> None:
-    """On the main thread, before a command of the user: stops the queries of the agent. Waits only if there is one."""
+    """On the main thread, before a user command: stops the agent's queries. Waits only if there is one."""
     if not _runs:
         return
     end = time.monotonic() + config.GIVE_BACK_S
@@ -184,7 +183,7 @@ def _rows_of(node: Dict[str, Any]) -> int:
         return 0
 
 
-# ---- sources that can be read only one time ------------------------------------------------------------
+# ---- sources that can be read only once ------------------------------------------------------------
 
 _READ_AGAIN = {"pyarrow.lib.Table", "pyarrow.lib.RecordBatch", "polars.dataframe.frame.DataFrame", "polars.DataFrame",
                "polars.lazyframe.frame.LazyFrame", "polars.LazyFrame", "pyarrow._dataset.InMemoryDataset",
@@ -193,8 +192,8 @@ _READ_AGAIN = {"pyarrow.lib.Table", "pyarrow.lib.RecordBatch", "polars.dataframe
 
 def _can_read_again(rel: Any, plan: List[Dict[str, Any]], namespace: Dict[str, Any]) -> bool:
     """False when a source can be an Arrow stream. DuckDB does not know the number of rows of a stream, and the plan
-    then shows 1 row. The same applies to a LazyFrame, a dataset and a table with one row, so the agent looks at the
-    variables that the relation read: only known types are safe."""
+    then shows 1 row. A LazyFrame, a dataset and a table with one row look the same in the plan. So the agent looks at
+    the variables that the relation reads, and only known types are safe."""
     unknown = sum(1 for n in plan if "ARROW" in str(n.get("name")).upper() and _rows_of(n) <= 1)
     if not unknown:
         return True
@@ -270,8 +269,8 @@ def _type_name(t: Any) -> str:
 
 
 def _select(i: int, t: Any) -> List[str]:
-    """The expressions that give column i. `#1` is the first column: names can occur two times. TRY gives NULL for a
-    value that does not fit, for example an infinite date. The text then shows it."""
+    """The expressions that give column i. `#1` is the first column: names can appear twice. TRY gives NULL for a value
+    that does not fit, for example an infinite date. The text then shows it."""
     c, tid = f"#{i + 1}", t.id
     if tid in _INTS or tid in _FLOATS or tid in ("boolean", "varchar", "blob", "null"):
         return [c]
@@ -385,7 +384,7 @@ _STREAMING = {"UNGROUPED_AGGREGATE", "PROJECTION", "FILTER", "UNION", "SEQ_SCAN"
               "READ_CSV", "READ_CSV_AUTO", "PANDAS_SCAN", "PYTHON_ARROW_SCAN", "RANGE", "DUMMY_SCAN", "EMPTY_RESULT"}
 # These extensions come with DuckDB and read no remote data.
 _LOCAL_EXTENSIONS = "'core_functions', 'icu', 'json', 'parquet', 'autocomplete', 'jemalloc', 'shell'"
-# The Python functions of the user are in the system catalog, as the functions of DuckDB, and a plan can show only the
+# The user's Python functions are in the system catalog, next to the functions of DuckDB, and a plan may show only the
 # alias of their result. But the catalog numbers its entries in the order of their creation.
 _USER_FUNCTIONS = """SELECT count(*) FROM duckdb_functions() WHERE database_name = 'system' AND extension_name IS NULL
 AND function_type IN ('scalar', 'aggregate') AND function_oid > coalesce(
@@ -426,7 +425,7 @@ def _lengths(types: List[Any]) -> Tuple[float, str, bool]:
 
 def estimate(job: Job, rel: Any, table: Rows, full: bool) -> Dict[str, Any]:
     con = _connection(rel)
-    known: Dict[str, int] = {}  # also after the time limit
+    known: Dict[str, int] = {}  # even after the time limit
 
     def body(run: _Run) -> None:
         _no_transaction(run, con)

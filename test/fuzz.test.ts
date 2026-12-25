@@ -122,7 +122,7 @@ describe('fuzzing', () => {
           const r = await runParamFuzz(conn, SEED, N);
           reportParams(`Python ${name}`, r);
           await sleep(300);
-          // The text that a user would see: the prompts are the only text that is permitted.
+          // The text that a user would see: the prompts are the only text that is allowed.
           const shown = agent.output.join('\n').replace(/(>>> |\.\.\. )/g, '').trim();
           assert.equal(shown, '', `the REPL showed:\n${shown.slice(0, 2000)}`);
           assertNoFindings(`params-python-${name}`, r.findings);

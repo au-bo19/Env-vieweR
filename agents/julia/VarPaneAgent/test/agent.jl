@@ -204,7 +204,7 @@ end
         s.generation += 1
         @test ("v1", "shape_changed") in V.stale_views!(s)
         @test proto_code(() -> page(s, o["view_id"], 0, 1, [0])) == "STALE"
-        # The name now holds a different object (in a function, so that no test-scope variable keeps it alive).
+        # The name now holds another object (in a function, so that no test-scope variable keeps it alive).
         function rebind!(ns, s)
             ns[:w] = [9, 9]
             s.generation += 1
@@ -218,7 +218,7 @@ end
         s.generation += 1
         @test (ow["view_id"], "removed") in V.stale_views!(s)  # freed: the view held it through a weak reference
         @test proto_code(() -> page(s, ow["view_id"], 0, 1, [0])) == "STALE"
-        @test isempty(V.stale_views!(s))           # each reason goes out one time
+        @test isempty(V.stale_views!(s))           # each reason goes out once
         # A page request that finds the reason first replies with STALE but sends nothing: the check at the idle
         # event must still report it (before, the check of the request used it).
         function make_x!(ns)
@@ -327,7 +327,7 @@ end
     @testset "unknown methods and later features" begin
         s = V.Service(Dict{Symbol,Any}())
         @test proto_code(() -> req(s, "frobnicate")) == "UNSUPPORTED"
-        # These methods exist: without their params, they are incorrect requests
+        # These methods exist: without their params, they are wrong requests
         for m in ("set_sort", "set_filter", "column_profile", "estimate_size")
             @test proto_code(() -> req(s, m)) == "BAD_REQUEST"
         end

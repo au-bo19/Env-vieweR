@@ -1,14 +1,14 @@
 /**
- * Cell formats from typed arrays. Pure functions, no DOM. This module never calls Intl.NumberFormat for each
- * cell: numbers use custom code, 64-bit integers use BigInt, and datetimes use custom calendar code with one
- * Intl.DateTimeFormat for each time zone. The module uses it one time for each 15-minute bucket to find the UTC offset.
+ * Cell formats from typed arrays. Pure functions, no DOM. This module never calls Intl.NumberFormat for each cell.
+ * Numbers use custom code, and 64-bit integers use BigInt. Datetimes use custom calendar code with one
+ * Intl.DateTimeFormat for each time zone. The module uses it once for each 15-minute bucket to find the UTC offset.
  *
  * Display rules:
- * - integers without thousands separators (row numbers and the status bar use them);
- * - floats with up to 7 significant digits, with an exponent at 1e15 and above, and below 1e-5
- *   (a copy and the cell popover give all digits: fmtFloatFull);
- * - missing values "NA", NaN "NaN", infinities "Inf" and "-Inf";
- * - datetimes as wall time in the zone of the column, with the fraction to the unit, omitted when zero.
+ * - integers without thousands separators (row numbers and the status bar use them).
+ * - floats with up to 7 significant digits, with an exponent at 1e15 and above, and below 1e-5 (a copy and the cell
+ *   popover give all digits: fmtFloatFull).
+ * - missing values "NA", NaN "NaN", infinities "Inf" and "-Inf".
+ * - datetimes as wall time in the column's zone, with the fraction to the unit, omitted when zero.
  */
 import type { ColumnInfo, TimeUnit } from '../../../protocol/types.ts';
 import { isPresent, type DecodedColumn } from '../../../protocol/page.ts';
@@ -91,7 +91,7 @@ export function fmtFloat32Full(x: number): string {
     const d = Number(x.toPrecision(p));
     if (Math.fround(d) === x) return fmtFloatFull(d);
   }
-  return fmtFloatFull(Number(x.toPrecision(9))); // 9 digits are always sufficient
+  return fmtFloatFull(Number(x.toPrecision(9))); // 9 digits are always enough
 }
 
 // ---------------------------------------------------------------------------------------------

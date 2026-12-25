@@ -70,7 +70,7 @@ class Source:
 
 
 class DictVersions:
-    """The dict_version of each column: increases when the levels object of the column changes."""
+    """The dict_version of each column: increases when the column's levels object changes."""
 
     def __init__(self) -> None:
         self._v: Dict[int, Tuple[Any, int]] = {}

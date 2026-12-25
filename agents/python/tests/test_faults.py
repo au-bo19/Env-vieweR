@@ -1,11 +1,10 @@
-"""Fault injection: one or more tests for each safety rule (refer to "Safety rules" in docs/DESIGN.md).
+"""Fault injection: one or more tests for each safety rule (see "Safety rules" in docs/DESIGN.md).
 
 Two levels:
-- in this process: the agent (threads, transport) against a fake extension, over hostile namespaces,
-  with sys.stdout, sys.stderr, sys.excepthook, threading.excepthook and sys.unraisablehook
-  captured: none of them can see anything.
-- end to end: a real `python -i` with the shim, where the REPL of the user must show no traceback and
-  no sys.last_value after the agent served hostile requests.
+- in this process: the agent (threads, transport) against a fake extension, over hostile namespaces, with sys.stdout,
+  sys.stderr, sys.excepthook, threading.excepthook and sys.unraisablehook captured. Nothing may reach them.
+- end to end: a real `python -i` with the shim, where the user's REPL must show no traceback and no sys.last_value after
+  the agent served hostile requests.
 When VARPANE_FAULTS_OUT is set, the test writes the counts of the run to it (JSON), for the benchmark report.
 """
 
@@ -36,7 +35,7 @@ RESULTS = {"cases": 0, "requests": 0, "repl_runs": 0, "tracebacks": 0, "leaks": 
 
 
 class Captured:
-    """All data that could reach the REPL of the user from the agent."""
+    """All data that could reach the user's REPL from the agent."""
 
     def __enter__(self):
         self.out, self.err = io.StringIO(), io.StringIO()
@@ -343,7 +342,7 @@ class Rule8Cancellation(AgentFixture):
 class Rule9Disconnects(AgentFixture):
     def test_socket_dropped_mid_page(self):
         v, _ = self.req("open_view", {"path": [{"name": "big"}]})
-        # A large page (approximately 30 MB). The extension goes away while the agent makes or writes it.
+        # A large page (about 30 MB). The extension goes away while the agent makes or writes it.
         self.s.send_request("get_page", {"view_id": v["view_id"], "row_start": 0, "row_count": 10000, "columns": list(range(30))})
         time.sleep(0.05)
         self.s.close()

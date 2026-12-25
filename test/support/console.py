@@ -1,4 +1,4 @@
-"""Windows only: runs a program in a hidden new console and operates it as a person at a terminal does.
+"""Windows only: runs a program in a hidden new console and drives it as a person at a terminal does.
 
 The REPL of Julia (and _pyrepl of Python) starts only on a real console: with piped stdin, `julia -i` only
 evaluates stdin as a script, and no REPL hooks run. This driver gives tests a real console.
@@ -132,5 +132,5 @@ if __name__ == "__main__":
         main()
     except BaseException:
         import traceback
-        # stdout is a pipe to the test, so this continues to operate after FreeConsole.
+        # stdout is a pipe to the test, so this keeps working after FreeConsole.
         emit(event="error", traceback=traceback.format_exc())

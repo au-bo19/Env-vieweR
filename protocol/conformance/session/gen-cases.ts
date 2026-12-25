@@ -1,6 +1,6 @@
 /**
- * Writes protocol/conformance/session/cases.json: the request and response scripts that all agents must
- * pass with the "standard-v1" fixture (refer to protocol/README.md).
+ * Writes protocol/conformance/session/cases.json: the request and response scripts that all agents must pass with the
+ * "standard-v1" fixture (see protocol/README.md).
  *
  * The expected cells come from the reference generator in agents/mock/table.ts, which defines the
  * reference dataset. The Python and Julia fixtures must make the same values.
@@ -17,7 +17,7 @@ const NROWS = 30_000_000;
 const NCOLS = 30;
 const big = standardTable(NROWS, NCOLS);
 
-/** A cell as the JSON value that cellToJson() gives (refer to protocol/page.ts). */
+/** A cell as the JSON value that cellToJson() gives (see protocol/page.ts). */
 function expected(r: number, c: number): string | number | boolean | null {
   const kind = big.kinds[c]!;
   const v = cell(kind, r, c);
@@ -212,8 +212,8 @@ const cases = [
 ];
 
 // ---------------------------------------------------------------------------------------------
-// Sorts, filters, search and profiles on `sf` (10,000 × 12). The reference engine (reference-engine.ts)
-// gives the answers. The cases examine pages at the start, in the middle and at the end: cells and row_ids.
+// Sorts, filters, search and profiles on `sf` (10,000 × 12). The reference engine (reference-engine.ts) gives the
+// answers. The cases check pages at the start, in the middle and at the end: cells and row_ids.
 // ---------------------------------------------------------------------------------------------
 
 const SF = sfTable();
@@ -331,7 +331,7 @@ for (const [name, filters, search] of FILTERS) {
   sfCases.push({ name: `sf: filter ${name}`, steps: [openSf, filterStep(filters, 2, rows.length, search), ...pagesOf(rows, [0, ...new Set(filters.map((f) => f.col))]), closeSf] });
 }
 
-// A filter and a sort together, in the two orders. get_cell in the visible order.
+// A filter and a sort together, in both orders. get_cell in the visible order.
 {
   const filters: Filter[] = [{ col: 4, op: 'contains', text: 'a' }];
   const keys = [K(1, true)];
@@ -378,7 +378,7 @@ for (const [name, filters, search] of FILTERS) {
   sfCases.push({ name: 'sf: narrowing a filter step by step, then widening it, on a sorted view', steps });
 }
 
-// Global search: text, a number at its precision, a date (the day in the zone of the column).
+// Global search: text, a number at its precision, a date (the day in the column's zone).
 for (const [name, search, needs] of [
   ['text, case-insensitive', { text: 'éclair' }, undefined],
   ['text, case-sensitive', { text: 'Éclair', case_sensitive: true }, undefined],
@@ -391,9 +391,9 @@ for (const [name, search, needs] of [
   if (needs) c.needs = needs;
   sfCases.push(c);
 }
-// A search that the user types gradually: each step must be equal to the direct search. Numbers and dates match
-// by value, so a longer text can find rows that the shorter text did not find. Plain text only gets narrower.
-// The first date that is in d but not in ts: this case needs no time zones.
+// A search that the user types step by step: each step must be equal to the direct search. Numbers and dates match by
+// value, so a longer text can find rows that the shorter text did not find. Plain text only gets narrower. The first
+// date that is in d but not in ts: this case needs no time zones.
 const dayOnly = SF_REF.columns[8]!.value;
 const plainDate = Array.from({ length: SF_ROWS }, (_, r) => dayOnly(r)).filter((d) => d !== null)
   .map((d) => new Date((d as number) * 86_400_000).toISOString().slice(0, 10))

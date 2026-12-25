@@ -1,7 +1,7 @@
 /**
- * Integration checks of the previews of lazy queries, with real polars and DuckDB in a terminal: the pane offers the
- * preview, the tab shows the banner and the size of the full result, a costly query waits for the user, and the
- * messages of a failed query and of a changed variable.
+ * Integration checks of the previews of lazy queries, with real polars and DuckDB in a terminal. They check that the
+ * pane offers the preview, that the tab shows the banner and the size of the full result, and that a costly query waits
+ * for the user. They also check the messages for a failed query and for a changed variable.
  */
 import type { VarPaneApi } from '../extension.ts';
 import { waitForSnapshot } from './gridBench.ts';

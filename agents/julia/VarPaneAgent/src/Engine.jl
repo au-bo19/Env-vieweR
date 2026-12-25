@@ -1,19 +1,19 @@
 # The sort, filter, search and profile engine.
 #
-# Snapshots. Julia jobs never read the vectors of the user: a concurrent push! or resize! cannot be made safe.
-# The worker (on the REPL thread, while the session is idle) copies what a job needs, on the :default threads,
-# while it waits for them without a yield. Thus user code cannot start during the copy:
-# - numbers, booleans, dates and times: UInt64 keys whose unsigned order is the value order (floats: the
-#   sign trick, -0.0 as 0.0, NaN as one key above +Inf), in the units of the protocol (dates in days since
-#   1970, datetimes in ms since 1970), and a missing bitmask (BitVector) when the column can hold missing values;
-# - strings: a copy of the vector of String references (8 B/row. The strings are immutable);
+# Snapshots. Julia jobs never read the user's vectors: a concurrent push! or resize! cannot be made safe. The worker (on
+# the REPL thread, while the session is idle) copies what a job needs, on the :default threads, while it waits for them
+# without a yield. So user code cannot start during the copy:
+# - numbers, booleans, dates and times: UInt64 keys whose unsigned order is the value order. Floats use the sign trick,
+#   with -0.0 as 0.0 and NaN as one key above +Inf. The units are those of the protocol (dates in days since 1970,
+#   datetimes in ms since 1970). A column that can hold missing values also gets a missing bitmask (BitVector).
+# - strings: a copy of the vector of String references (8 B/row). The strings are immutable.
 # - categoricals: the rank of the level of each row (CategoricalArrays: the level order. PooledArray and
 #   Arrow: the rank of the pool value), 0 for missing.
 # The sort compares these keys, never `isless` on user types: :object columns cannot be sorted.
 #
-# The order (the same in all agents): ascending. `desc` inverts only the keys of values. NaN after numbers,
-# then missing values (`nulls_last`), else in the opposite order. Ties keep their row order in the two
-# directions. Strings by bytes (code points). More than one key: lexicographic.
+# The order (the same in all agents): ascending. `desc` inverts only the keys of values. NaN after numbers, then missing
+# values (`nulls_last`), else in the opposite order. Ties keep their row order in both directions. Strings by bytes
+# (code points). More than one key: lexicographic.
 
 # ---- keys --------------------------------------------------------------------------------------
 
@@ -37,7 +37,7 @@ struct NumSnap <: Snap
     info::Dict{String,Any}
 end
 
-"""A string column: a copy of its references (missing values are permitted)."""
+"""A string column: a copy of its references (missing values are allowed)."""
 struct StrSnap{V<:AbstractVector} <: Snap
     v::V
     info::Dict{String,Any}
@@ -62,8 +62,8 @@ unsortable_error(info, doing::AbstractString="sorted") =
 
 """
 The bytes that `snapshot` allocates for a column, for the memory check before it: 8 for each row and the missing
-bitmask, 4 for the ranks of a categorical (and approximately 100 for each level). Some columns make a new String
-for each row (SubString, Symbol, the lists of Arrow): the mean size of these comes from a sample of the rows.
+bitmask, 4 for the ranks of a categorical (and about 100 for each level). Some columns make a new String for each row
+(SubString, Symbol, the lists of Arrow): the mean size of these comes from a sample of the rows.
 """
 function snapshot_bytes(@nospecialize(v::AbstractVector), plan::ColPlan)
     n = length(v)
@@ -79,11 +79,10 @@ function snapshot_bytes(@nospecialize(v::AbstractVector), plan::ColPlan)
     8n + cld(n * sum(size.(a, b)), k)
 end
 
-"""Fills out[i] = f(i) for i in 1:n on the :default threads while this (REPL) thread waits without a yield, so
-that user code cannot start during this time. GC safepoints prevent a stop of the garbage collection.
-User threads can still run: `f` reads the vector of the user with bounds checks (never @inbounds). Thus a vector
-that becomes shorter in the meantime throws a BoundsError (the reply is STALE, take_snapshot in Views.jl), and
-the function does not read past its end."""
+"""Fills out[i] = f(i) for i in 1:n on the :default threads. This (REPL) thread waits without a yield, so user code
+cannot start during this time. GC safepoints prevent a stop of the garbage collection. User threads can still run: `f`
+reads the user's vector with bounds checks (never @inbounds). So a vector that becomes shorter in the meantime throws a
+BoundsError (the reply is STALE, take_snapshot in Views.jl), and the function does not read past its end."""
 function fill_waiting!(f::F, n::Int) where {F}
     sp = spans(n, 1 << 16)
     next = Threads.Atomic{Int}(1)
@@ -153,7 +152,7 @@ function _fill_keys!(keys::Vector{UInt64}, miss, v::V, kind::Symbol) where {V}
     else
         # 64 rows share each BitVector word: chunks of 64k rows never share a word.
         fill_waiting!(n) do i
-            local x = v[i]  # with a bounds check: the vector of the user
+            local x = v[i]  # with a bounds check: the user's vector
             if x === missing
                 @inbounds keys[i] = 0
                 @inbounds miss[i] = true
@@ -228,7 +227,7 @@ end
 
 function _fill_ranks!(ranks::Vector{UInt32}, refs::R, rankof::Vector{UInt32}, off::Int) where {R}
     fill_waiting!(length(ranks)) do i
-        local r = Int(refs[i]) - off + 1  # with a bounds check: the vector of the user
+        local r = Int(refs[i]) - off + 1  # with a bounds check: the user's vector
         @inbounds ranks[i] = 1 <= r <= length(rankof) ? rankof[r] : UInt32(0)
     end
 end
@@ -450,9 +449,9 @@ const SMALL_FULL = 4096
 const BIG_RUN = 1 << 16
 
 """
-One parallel pass over perm[r] (sorted by kf): each task finds the tie runs of its chunk (the chunk
-boundaries move past runs, so that no run is split) and sorts the small runs in place with `lt`. The function
-returns the runs that are larger than `small_full` rows and that `needs` more work.
+One parallel pass over perm[r] (sorted by kf). Each task finds the tie runs of its chunk and sorts the small runs in
+place with `lt`. The chunk boundaries move past runs, so no run is split. The function returns the runs that are larger
+than `small_full` rows and that `needs` more work.
 """
 function refine_chunks!(j::Job, perm, r::UnitRange{Int}, kf::F, needs::G, lt::L, small_full::Int) where {F,G,L}
     isempty(r) && return UnitRange{Int}[]
@@ -508,8 +507,8 @@ end
 function _refine_str!(j::Job, perm::Vector{Int32}, r::UnitRange{Int}, specs::Vector{KeySpec}, i::Int, off::Int, v::V) where {V}
     s = specs[i]
     last_key = i == length(specs)
-    # a run needs work if a string continues after the compared bytes, if the lengths are different ("a" and
-    # "a\0" tie on all keys), or if later keys must put the same strings in order
+    # a run needs work in three cases: a string continues after the compared bytes, the lengths differ ("a" and "a\0"
+    # tie on all keys), or later keys must order the same strings
     needs = (p, rr, c) -> begin
         c != 0 && return !last_key
         L = ncodeunits(v[p[first(rr)]]::String)
@@ -536,10 +535,10 @@ function _refine_str!(j::Job, perm::Vector{Int32}, r::UnitRange{Int}, specs::Vec
 end
 
 """
-A large tie run whose strings all ended within the compared bytes, so that they are equal up to NULs at the
-end: shorter first (longer first for descending), stable. Then each run of equal strings by the next keys (a
-lean sort for large runs). A comparison sort over the full run with FullLt took minutes at 30M rows (bool,
-then str_lo with 20 words, then i32).
+A large tie run whose strings all ended within the compared bytes, so they are equal up to NULs at the end. Shorter
+strings go first (longer first for descending), stable. Then each run of equal strings by the next keys (a lean sort for
+large runs). A comparison sort over the full run with FullLt took minutes at 30M rows (bool, then str_lo with 20 words,
+then i32).
 """
 function _finish_ended!(j::Job, perm::Vector{Int32}, x::UnitRange{Int}, specs::Vector{KeySpec}, i::Int, v::V) where {V}
     desc = specs[i].desc
@@ -654,10 +653,10 @@ end
 
 """
 (cand, nothing): the rows whose (class rank, first 8 key bytes) are at most those of the k-th smallest, at most
-MAX_CANDIDATES, to sort fully. (lt, eq): with one key (`single`), when more rows tie at the k-th key and the tied
-values are the same, the rows below it (fewer than k, to sort) and the first rows equal to it, in row order (they
-come in that order). For numbers and categoricals, equal keys are equal values. Strings (`lenf`) also need one
-length of 8 bytes at most. In other cases, nothing.
+MAX_CANDIDATES, to sort fully. (lt, eq): with one key (`single`), when more rows tie at the k-th key and the tied values
+are the same. These are the rows below it (fewer than k, to sort) and the first rows equal to it, in row order. For
+numbers and categoricals, equal keys are equal values. Strings (`lenf`) also need one length of 8 bytes at most.
+Otherwise, nothing.
 """
 function _top_candidates(j::Job, kf::F, nl::Bool, mask::Union{Nothing,BitVector}, n::Int, k::Int, single::Bool=false,
         lenf::L=nothing) where {F,L}
@@ -750,7 +749,7 @@ function _top_candidates(j::Job, kf::F, nl::Bool, mask::Union{Nothing,BitVector}
                 eq[e] = Int32(i)
             end
         end
-        o == nlt && e == length(eq) && break  # all rows below t are in. No more tied rows are necessary
+        o == nlt && e == length(eq) && break  # all rows below t are in. No more tied rows are needed
     end
     lt, eq
 end
@@ -893,8 +892,8 @@ function text_matcher(op::AbstractString, text::String, cs::Bool)
 end
 
 """
-A regular expression of the user. PCRE stops a match after its match limit (approximately 25 ms of backtracking,
-for example `(a+)+\$`) with an error: that is the engine that refuses the pattern, so BAD_REQUEST, not INTERNAL.
+A regular expression of the user. PCRE stops a match after its match limit (about 25 ms of backtracking, for example
+`(a+)+\$`) with an error: that is the engine that refuses the pattern, so BAD_REQUEST, not INTERNAL.
 """
 struct RxMatcher <: Function
     rx::Regex
@@ -1076,7 +1075,7 @@ function search_pred(snaps::Vector{Snap}, text::String, cs::Bool)
             a = local_midnight_ms(day, get(s.info, "tz", nothing))
             b = local_midnight_ms(day + 1, get(s.info, "tz", nothing))
             (a === nothing || b === nothing) && continue
-            # the keys are in the unit of the column (the datetimes of Julia: ms)
+            # the keys are in the column's unit (the datetimes of Julia: ms)
             per = Int128(get(PER_SECOND, get(s.info, "unit", "ms"), 1000))
             ka, kb = Int128(a) * per ÷ 1000, Int128(b) * per ÷ 1000
             (typemin(Int64) <= ka && kb <= typemax(Int64)) || continue
@@ -1102,9 +1101,9 @@ function evaluate(j::Job, preds::Vector{RowPred}, n::Int, rows::Union{Nothing,Ve
         end
         return mask, count(mask)
     end
-    # One pass for each predicate (the first pass sets the bits, later passes clear them), each through a function
-    # barrier, so that the type of the predicate is concrete in the loop: a call through RowPred would box the
-    # argument of each row (measured: approximately 64 B for each row).
+    # One pass for each predicate: the first pass sets the bits, and later passes clear them. Each pass goes through a
+    # function barrier, so that the type of the predicate is concrete in the loop. A call through RowPred would box the
+    # argument of each row (measured: about 64 B per row).
     for (q, p) in enumerate(preds)
         _pass!(j, _unwrap(p), mask, n, rows, q == 1, phase, (q - 1) / length(preds))
     end
@@ -1114,7 +1113,7 @@ end
 _unwrap(p::RowPred) = p
 _unwrap(p::AnyPred) = length(p.preds) == 1 ? p.preds[1] : p
 
-# A regular expression can take up to approximately 25 ms for each row: smaller chunks let a cancel stop it.
+# A regular expression can take up to about 25 ms for each row: smaller chunks let a cancel stop it.
 _chunk(p) = 1 << 16
 _chunk(p::StrPred) = p.f isa RxMatcher ? 1 << 10 : 1 << 16
 
@@ -1134,9 +1133,9 @@ function _pass!(j::Job, p::P, mask::BitVector, n::Int, rows::Union{Nothing,Vecto
         end
         return nothing
     end
-    # A narrower filter: only the rows that the old filter kept (ascending, so a chunk of them can touch a word
-    # that the next chunk also touches: the bits are set in sequence, from flags calculated in parallel).
-    # (Names that the branch above does not use: a variable assigned two times and captured by a closure is boxed.)
+    # A narrower filter: only the rows that the old filter kept (ascending, so a chunk of them can touch a word that the
+    # next chunk also touches: the bits are set in a row, from flags computed in parallel). (These names are not the
+    # ones in the branch above, because Julia boxes a variable that is assigned twice and captured by a closure.)
     m = length(rows)
     flags = Vector{Bool}(undef, m)
     rsp = spans(m, _chunk(p))
@@ -1154,9 +1153,9 @@ function _pass!(j::Job, p::P, mask::BitVector, n::Int, rows::Union{Nothing,Vecto
 end
 
 """
-The rows that pass, in sort order (perm) or in row order: each chunk is counted, then filled from its offset,
-in parallel. Without perm, one word of the mask at a time (count_ones, then trailing_zeros for each set bit):
-a read of 30M bits one by one on one thread took approximately 90 ms of a filter of 120 ms.
+The rows that pass, in sort order (perm) or in row order: each chunk is counted, then filled from its offset, in
+parallel. Without perm, the function reads one word of the mask at a time (count_ones, then trailing_zeros for each set
+bit). To read 30M bits one by one on one thread took about 90 ms of a 120 ms filter.
 """
 function visible_rows(j::Job, mask::BitVector, count::Int, perm::Union{Nothing,Vector{Int32}})
     out = Vector{Int32}(undef, count)

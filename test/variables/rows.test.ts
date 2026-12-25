@@ -79,8 +79,8 @@ describe('variables pane rows', () => {
     const again = t.rows();
     assert.equal(again.filter((r) => r.depth === 1 && r.type === 'var').length, 100);
     assert.ok(again.some((r) => r.type === 'loading') && !again.some((r) => r.type === 'more'));
-    // an error gets a new try in the same way
-    t.setChildrenError(key, 'The session is busy; expand again when it finishes.');
+    // an error is retried the same way
+    t.setChildrenError(key, 'The session is busy. Expand again when it finishes.');
     t.toggle(key);
     assert.equal(t.toggle(key), true);
     assert.ok(!t.rows().some((r) => r.type === 'error'));

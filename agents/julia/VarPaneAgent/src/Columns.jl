@@ -1,6 +1,6 @@
 # Column plans and the page encoding of one column.
-# The agent selects a plan one time for each view, from the element type of the column. Each page reads exactly
-# the requested rows: contiguous bits columns are one memcpy. Other columns are read cell by cell, one page at most.
+# The agent selects a plan once for each view, from the column's element type. Each page reads exactly the requested
+# rows: contiguous bits columns are one memcpy. Other columns are read cell by cell, one page at most.
 
 const DATE_EPOCH_DAYS = 719_163               # Dates.value(Date(1970))
 const DATETIME_EPOCH_MS = 62_135_683_200_000  # Dates.value(DateTime(1970))
@@ -89,8 +89,8 @@ function column_plan(name::AbstractString, @nospecialize(v::AbstractVector))
         info["logical_type"] = "object"
         ColPlan(:object, "utf8", S)
     end
-    # The columns that the engine sorts and filters (Engine.jl). Never :object columns: a comparison would
-    # run the isless of the user.
+    # The columns that the engine sorts and filters (Engine.jl). Never :object columns: a comparison would run the
+    # user's isless.
     ok = plan.kind !== :object
     if plan.kind === :dict && root_name(typeof(v)) !== :CategoricalArrays
         # pools are ranked by value (Engine.jl): only values that Env vieweR compares itself

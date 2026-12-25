@@ -1,6 +1,6 @@
-// Each error code shows a readable message: each code on each surface, without detail, with full detail, and with
-// the messages that the real agents send. The test collects these messages from the sources of the agents, so that
-// it examines a new message as soon as somebody writes it.
+// Each error code shows a readable message: each code on each surface, without detail, with full detail, and with the
+// messages that the real agents send. The test collects these messages from the sources of the agents, so that it
+// checks a new message as soon as somebody writes it.
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -104,10 +104,10 @@ describe('error sentences (every code shows a readable message)', () => {
     assert.equal(errorText('open', 'UNSUPPORTED', 'A dict cannot be shown as a table.').text, 'A dict cannot be shown as a table.');
     assert.equal(errorText('sort', 'UNSUPPORTED', "This column can't be sorted: x holds mixed values.").text, "This column can't be sorted: x holds mixed values.");
     assert.equal(errorText('children', 'TOO_SLOW', 'Listing these children takes too long.').text, 'Listing these children takes too long.');
-    assert.equal(errorText('cell', 'NOT_FOUND', 'No view v3.').text, 'The table was closed in the session; reopen it.');
+    assert.equal(errorText('cell', 'NOT_FOUND', 'No view v3.').text, 'The table was closed in the session. Reopen it.');
     assert.equal(errorText('children', 'NOT_FOUND', 'No view v3.').text, 'This variable no longer exists.');
-    assert.equal(errorText('rows', 'TOO_LARGE', 'The page is too large; ask for fewer rows or columns.').text, 'This part of the table is too large to load.');
-    assert.equal(errorText('open', 'UNSUPPORTED', 'Unknown method open_view.').text, "This session's agent can't do that; it may be from another version of Env vieweR.");
+    assert.equal(errorText('rows', 'TOO_LARGE', 'The page is too large. Ask for fewer rows or columns.').text, 'This part of the table is too large to load.');
+    assert.equal(errorText('open', 'UNSUPPORTED', 'Unknown method open_view.').text, "This session's agent can't do that. It may be from another version of Env vieweR.");
   });
 
   test('a failed query shows the words of its library, as one sentence', () => {
@@ -115,16 +115,16 @@ describe('error sentences (every code shows a readable message)', () => {
     const t = errorText('preview', 'QUERY_FAILED', m);
     assert.deepEqual([t.text, t.logs], [m, false]);
     assert.equal(errorText('preview', 'QUERY_FAILED', 'line 1\nline 2').text, 'The query failed.');
-    assert.equal(errorText('preview', 'BUSY').text, 'The session is busy; the preview starts when it finishes.');
+    assert.equal(errorText('preview', 'BUSY').text, 'The session is busy. The preview starts when it finishes.');
   });
 
   test('sort and filter keep their sentences', () => {
-    assert.equal(errorText('sort', 'TOO_LARGE', '', { needed_bytes: 480e6, available_bytes: 300e6 }).text, 'Sorting needs about 480 MB; 300 MB is available.');
+    assert.equal(errorText('sort', 'TOO_LARGE', '', { needed_bytes: 480e6, available_bytes: 300e6 }).text, 'Sorting needs about 480 MB, but only 300 MB is available.');
     assert.equal(errorText('filter', 'TOO_LARGE', '', { needed_bytes: 480e6 }).text, 'Filtering needs more memory than is available.');
     // The budget can be fully used (the reserve is larger than the free memory).
-    assert.equal(errorText('sort', 'TOO_LARGE', '', { needed_bytes: 480e6, available_bytes: 0 }).text, 'Sorting needs about 480 MB; 0 MB is available.');
+    assert.equal(errorText('sort', 'TOO_LARGE', '', { needed_bytes: 480e6, available_bytes: 0 }).text, 'Sorting needs about 480 MB, but only 0 MB is available.');
     assert.equal(errorText('search', 'TOO_SLOW', '', { estimated_ms: 120_000 }).text, 'Searching would take about 2 minutes.');
-    assert.equal(errorText('sort', 'BUSY', '').text, 'The session is busy; try again when it finishes.');
+    assert.equal(errorText('sort', 'BUSY', '').text, 'The session is busy. Try again when it finishes.');
   });
 
   test('CANCELLED is silent everywhere', () => {

@@ -53,8 +53,8 @@ describe(`session conformance (${fixture}): mock agent`, () => {
 });
 
 // The Python agent, in a real basic REPL that the shim loads, with the standard-v1 fixture
-// (agents/python/tests/support/fixture.py). It runs two times: with the standard library only (the oldest
-// Python found) and with numpy loaded (the numpy backend of the PageWriter).
+// (agents/python/tests/support/fixture.py). It runs twice: with the standard library only (the oldest Python found) and
+// with numpy loaded (the numpy backend of the PageWriter).
 const pythons = findTestPythons();
 // The Python of the standard-library run has no time-zone database (no tzdata on Windows): the cases that need one do not run.
 const pyRuns: [string, string | undefined, string, string[]][] = [
@@ -213,8 +213,8 @@ describe(`session conformance (${fixture}): Julia agent`, { skip: julia ? false 
   });
 });
 
-// The same cases against real Jupyter kernels: the snippet of the bridge starts the agent, sent in the same way
-// as executeCode of the Jupyter extension sends it (test/support/kernel_client.py).
+// The same cases against real Jupyter kernels: the snippet of the bridge starts the agent, sent the way executeCode of
+// the Jupyter extension sends it (test/support/kernel_client.py).
 const kpy = kernelPython();
 const kernelRuns: ['python' | 'julia', string | false][] = [
   ['python', kpy ? false : 'no .venvs/py314-kernel (npm run py:venvs)'],
@@ -265,8 +265,8 @@ for (const [lang, skip] of kernelRuns) {
       assert.equal(conn.hello!.link_id, link);
     });
 
-    // The IJulia environment (varpane-kernel) has no TimeZones, as the depot of the Julia REPL. The Python of the
-    // kernel venv has tzdata.
+    // The IJulia environment (varpane-kernel) has no TimeZones, as the depot of the Julia REPL. The kernel's Python
+    // venv has tzdata.
     for (const c of cases) {
       test(c.name, { skip: skipFor(c, lang === 'julia' ? ['tz'] : []) }, async () => {
         await runCase(conn, c);

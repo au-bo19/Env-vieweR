@@ -1,12 +1,12 @@
 """The sort, filter, search and profile engine.
 
-1. Parity: `sf` as a pyarrow Table, a polars DataFrame and pandas frames (backed by Arrow, numpy + masked +
-   object strings, pandas string dtypes) gives the same visible rows, through the real Service, as the
-   pure-Python reference made from fixture.cell() (engine/pysort.py and filters.py_predicate, which pass
-   the shared conformance cases in the REPL run with the standard library only).
-2. Property tests with a seeded mix() generator (no Hypothesis): random columns of 0 to 5,000 rows (ties,
-   NaN, missing, shared prefixes), and larger columns for the parallel paths: a sort is a permutation in
-   order with ties by row. A filter is equal to a simple filter. A narrower filter is equal to a new evaluation.
+1. Parity: `sf` as a pyarrow Table, a polars DataFrame and pandas frames (backed by Arrow, numpy + masked + object
+   strings, pandas string dtypes) gives the same visible rows, through the real Service, as the pure-Python reference
+   made from fixture.cell(). The reference is engine/pysort.py and filters.py_predicate, which pass the shared
+   conformance cases in the REPL run with the standard library only.
+2. Property tests with a seeded mix() generator (no Hypothesis): random columns of 0 to 5,000 rows (ties, NaN, missing,
+   shared prefixes), and larger columns for the parallel paths. A sort is an ordered permutation with ties by row. A
+   filter gives the same result as a simple filter. A narrower filter gives the same result as a new evaluation.
 3. Jobs: versions, the first screen, cancel and revert, TOO_SLOW and the confirmation, TOO_LARGE from
    the budget and from MemoryError, one job for each view.
 Skipped where numpy (or a library) is not installed.
@@ -71,7 +71,7 @@ class Ref:
 SF_REF = Ref(fixture.VirtualTable(SF_ROWS, list(SF_KINDS), list(SF_NAMES), SF_SEED))
 
 
-# ---- operate the Service ---------------------------------------------------------------------------
+# ---- drive the Service ---------------------------------------------------------------------------
 
 def call(svc, method, params, timeout=60.0):
     ctx = ReqCtx(abs(hash((method, time.monotonic()))) % 100000 + 1)
@@ -432,9 +432,9 @@ class Properties(unittest.TestCase):
         self.assertIsNone(top_k(Job("t"), [Spec(self.strcol(base), False, False)], None, 512))
 
     def test_top_k_with_heavy_ties(self):
-        """More rows tie at the k-th key than MAX_CANDIDATES: with one key and the same tied values, the
-        first screen is the rows before it and the first tied rows in row order. Strings that are equal only up
-        to NULs at the end ("w", "w\\0") are not the same, so the full sort shows the first screen."""
+        """More rows tie at the k-th key than MAX_CANDIDATES. With one key and the same tied values, the first screen is
+        the rows before it, then the first tied rows in row order. Strings that are equal only up to NULs at the end
+        ("w", "w\\0") are not the same, so the full sort shows the first screen."""
         from varpane_agent.engine import sort as S
         from varpane_agent.engine.sort import Spec, order, top_k
         g = Gen(23)
@@ -607,7 +607,7 @@ class Jobs(unittest.TestCase):
         return ctx.replies[0]
 
     def slow_down(self, seconds):
-        """Each chunk of the job waits a short time (the frame check of the agent is the hook)."""
+        """Each chunk of the job waits a short time (the agent's frame check is the hook)."""
         self.svc.busy_check = lambda: (time.sleep(seconds / 50), False)[1]
 
     def test_version_first_screen_and_result(self):
@@ -727,7 +727,8 @@ class Jobs(unittest.TestCase):
         try:
             r, err, _ = self.wait(self.start("set_sort", {"view_id": self.vid, "keys": [K(0)]}, 16))
             self.assertEqual(err.code, "TOO_LARGE")
-            # the value of the budget was incorrect: no available_bytes (the grid shows "needs more memory than is available")
+            # the value of the budget was wrong: no available_bytes (the grid shows "needs more memory than is
+            # available")
             self.assertEqual(set(err.detail), {"needed_bytes"})
         finally:
             viewjobs.order = old
@@ -877,7 +878,7 @@ class ArrowMemory(unittest.TestCase):
                 cols[k] = e.exception.detail["needed_bytes"]
             size = many.column(0).nbytes
             self.assertGreaterEqual(cols["many"] - cols["one"], size)
-            room[0] = cols["one"] + size // 2  # sufficient for the sort, but not for the copy
+            room[0] = cols["one"] + size // 2  # enough for the sort, but not for the copy
             call(svc, "set_sort", {"view_id": ids["one"], "keys": [K(0)]})
             with self.assertRaises(ProtoError) as e:
                 call(svc, "set_sort", {"view_id": ids["many"], "keys": [K(0)]})
@@ -1090,7 +1091,7 @@ class ConvertedNumpyColumns(unittest.TestCase):
 # ---- regular expressions with `re`, and number queries ------------------------------------------------
 
 class RegexLimits(unittest.TestCase):
-    """Python `re` holds the GIL during a match and backtracks: no pattern can stop the session of the user."""
+    """Python `re` holds the GIL during a match and backtracks: no pattern can stop the user's session."""
 
     SAFE = [r"^abc.*\d+$", "foo|bar", r"[a-z]+@[a-z]+\.com", "(ab)+", r"\d+$", ".*x", "foo.*bar", "foo.*bar.*baz", r"^(\d{1,3}\.){3}\d{1,3}$",
             r"(\w+\s+)*\w+$", '("[^"]*",)*x', "([^a]+a)*$", "(foo|foobar)+x", r"^[\w.]+@[\w.]+\.\w+$", r"\bfoo\b", r"(-?\d+(\.\d+)?,)*z",
@@ -1206,7 +1207,7 @@ class RegexLimits(unittest.TestCase):
                     self.assertEqual((np.unpackbits(mask, bitorder="little")[:4].tolist(), count), ([0, 1, 0, 1], 2))
 
     def service(self, **ns):
-        """A Service without pyarrow and polars (refer to setUp), with a view of the table `t`."""
+        """A Service without pyarrow and polars (see setUp), with a view of the table `t`."""
         from unittest import mock
         from varpane_agent.engine import viewjobs
         p = mock.patch.object(viewjobs, "pa_mod", lambda: None)

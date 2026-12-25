@@ -13,8 +13,8 @@ export interface Theme {
   stripe: string;
   placeholder: string;
   /**
-   * Selected cells use the list selection pairs of VS Code, which are designed to be read together: the active
-   * pair while the grid has the focus, the inactive pair at other times. (The selection color of the editor is
+   * Selected cells use the list selection pairs of VS Code, because each pair is readable together. The grid uses the
+   * active pair while it has the focus, and the inactive pair at other times. (The selection color of the editor is
    * designed for a position behind code text. In some themes, it is opaque or almost the same as the text color.)
    */
   selection: string;

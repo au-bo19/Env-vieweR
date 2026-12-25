@@ -1,6 +1,6 @@
-# The precompile workload: it runs only while the package is precompiled (jl_generating_output), so that the
-# first list and the first pages in a session have no compile delay. It uses a Dict namespace, because an
-# evaluation into a different module is not permitted during precompilation.
+# The precompile workload. It runs only while Julia precompiles the package (jl_generating_output), so the first list
+# and the first pages in a session have no compile delay. It uses a Dict namespace, because an evaluation into another
+# module is not allowed during precompilation.
 
 function precompile_workload()
     try

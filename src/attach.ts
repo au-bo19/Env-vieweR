@@ -4,12 +4,12 @@
  * integration), and "Copy attach code…" for all other sessions (a Native REPL that started before
  * Env vieweR became active, or a session outside the terminals of VS Code).
  *
- * - A kernel: the bridge injects the agent, also when envViewer.jupyter.autoAttach is off.
+ * - A kernel: the bridge injects the agent, even when envViewer.jupyter.autoAttach is off.
  * - A terminal: terminal.sendText types one line. The line gives only the name of a single-use attach
  *   file (src/attachFile.ts) that contains the socket path and the token.
  *
- * Attach covers Julia REPLs with keepAlive when injectProcessEnv is off, terminals that opened before
- * Env vieweR became active, IPython in a terminal, and a Native REPL that started before Env vieweR became active.
+ * Attach covers these cases: Julia REPLs with keepAlive when injectProcessEnv is off, IPython in a terminal, and
+ * terminals or a Native REPL that started before Env vieweR became active.
  */
 import * as vscode from 'vscode';
 import type { Logger } from './log.ts';
@@ -27,7 +27,10 @@ export interface AttachDeps {
   files: AttachFiles;
   agentsDir: string;
   data(): AttachData;
-  /** Before a Julia attach line: precompiles the agent when it is necessary (the attach line loads only a precompiled agent). */
+  /**
+   * Before a Julia attach line: precompiles the agent when it is needed (the attach line loads only a precompiled
+   * agent).
+   */
   prepareJulia?(): Promise<boolean>;
   logger: Logger;
 }
@@ -83,8 +86,8 @@ export class AttachCommand {
     const ok = await this.d.bridge.bridge.ensureAgent({ uri: nb.uri, linkId: nb.uri.toString() }, 'attach');
     if (!ok && !this.d.registry.byLink(nb.uri.toString())) {
       void vscode.window.showWarningMessage(this.d.bridge.bridge.denied
-        ? 'Env vieweR: Env vieweR was not given access to Jupyter kernels. "Jupyter: Manage Access To Jupyter Kernels" changes that.'
-        : 'Env vieweR: could not attach to this kernel. Run a cell first; see the Env vieweR output for details.');
+        ? 'Env vieweR does not have access to Jupyter kernels. To give access, run "Jupyter: Manage Access To Jupyter Kernels".'
+        : 'Env vieweR could not attach to this kernel. Run a cell first. For details, see the Env vieweR output.');
     }
     return ok;
   }
@@ -120,25 +123,25 @@ export class AttachCommand {
     const s = await waiting;
     if (!s) {
       const name = lang === 'julia' ? 'Julia' : 'Python';
-      // The agent deletes the attach file when it reads it. Thus a missing file tells that the REPL ran the line.
+      // The agent deletes the attach file when it reads it. So a missing file means that the REPL ran the line.
       if (this.d.files.consumed(file)) {
         this.d.logger.warn(`attach: terminal "${t.name}" ran the attach line, but no agent connected within ${Math.round(timeoutMs / 1000)} s`);
-        const hint = lang === 'julia' ? ' Possibly the agent is not precompiled for the Julia version of this REPL.' : '';
+        const hint = lang === 'julia' ? ' The agent may not be precompiled for the Julia version of this REPL.' : '';
         void vscode.window.showWarningMessage(`Env vieweR: the ${name} REPL in "${t.name}" ran the attach code, but the agent did not start.${hint}`, 'Show Agent Logs')
           .then((pick) => pick && vscode.commands.executeCommand('envViewer.showAgentLogs'));
       } else {
         this.d.logger.warn(`attach: no agent connected from terminal "${t.name}" within ${Math.round(timeoutMs / 1000)} s`);
-        void vscode.window.showWarningMessage(`Env vieweR: no ${name} session connected from "${t.name}". Is the REPL waiting at its prompt?`);
+        void vscode.window.showWarningMessage(`Env vieweR: no ${name} session connected from "${t.name}". Make sure that the REPL is at its prompt.`);
       }
     }
     return s;
   }
 
-  /** Precompiles the Julia agent when it is necessary. Never throws; a failure only goes into the log. */
+  /** Precompiles the Julia agent when it is needed. Never throws. A failure only goes into the log. */
   private async prepareJulia(): Promise<void> {
     try {
       if (this.d.prepareJulia && !(await this.d.prepareJulia())) {
-        this.d.logger.warn('attach: found no Julia with a precompiled agent ("Env vieweR: Precompile Julia Agent"); typing the attach line all the same');
+        this.d.logger.warn('attach: found no Julia with a precompiled agent ("Env vieweR: Precompile Julia Agent"), but the attach line goes out anyway');
       }
     } catch (e) {
       this.d.logger.warn(`attach: preparing the Julia agent failed: ${(e as Error).message}`);

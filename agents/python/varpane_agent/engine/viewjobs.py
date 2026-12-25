@@ -10,12 +10,12 @@ memory budget, and starts a job. The request stays in progress until the job rep
 - A newer job reverts the first screen of the job that it replaces when it starts (begin_job). The old job can
   end much later (a polars sort does not stop), and then it changes nothing.
 - View.new_version() gives each version at the moment when the rows change, so versions never go down.
-- A filter examines only the current visible rows when the new set only makes the old set narrower, and no command
-  of the user ran after the old filter: a command can change values in place, and then the old mask is not correct.
-- For the same reason, a sort (also a clear of the sort) runs the filter and the search again on all rows when a
-  command ran after them. It does this before its first screen, which then has the new number of visible rows. The
-  memory check, the time estimate and its confirmation are for both. If the filter fails, the sort fails. Without
-  a command, a sort uses the mask again.
+- A filter checks only the current visible rows when the new set just narrows the old one and no user command ran after
+  the old filter. A command can change values in place, and then the old mask is wrong.
+- For the same reason, a sort (including one that clears the sort) runs the filter and the search again on all rows when
+  a command ran after them. It does this before its first screen, which then has the new number of visible rows. The
+  memory check, the time estimate and its confirmation are for both. If the filter fails, the sort fails. Without a
+  command, a sort uses the mask again.
 - A MemoryError in a job becomes TOO_LARGE (the safety net for the limits that the budget cannot see).
 - One assignment replaces the state of the view (ViewState), so that pages always read a consistent state.
 """
@@ -58,7 +58,7 @@ class ViewState:
         self.mask = mask
         self.count = nrows if count is None else count
         self.idx = idx
-        self.mask_gen = mask_gen  # the generation (the commands of the user) of the values that made the mask
+        self.mask_gen = mask_gen  # the generation (the user's commands) of the values that made the mask
 
     @property
     def rows(self) -> Any:
@@ -144,9 +144,9 @@ def engine_columns(view: Any, obj: Any, cols: Sequence[int]) -> Dict[int, ECol]:
 
 
 def origin_of(values: Any) -> Optional[tuple]:
-    """Identifies the memory of a numpy array (or an index object): a weak reference to its owner, and the
-    position in it. A weak reference does not keep a deleted column alive, and unlike an id it cannot match a
-    later object. None when the object permits no weak reference."""
+    """Identifies the memory of a numpy array (or an index object): a weak reference to its owner, and the position in
+    it. A weak reference does not keep a deleted column alive, and unlike an id it cannot match a later object. None
+    when the object allows no weak reference."""
     pos = None
     np = np_mod()
     if np is not None and isinstance(values, np.ndarray):
@@ -181,7 +181,7 @@ def string_bytes_estimate(col: ObjStr) -> int:
     for i in range(0, n, step):
         x = col.values[i]
         if type(x) is str:
-            tot += len(x) * 2  # UTF-8 uses up to approximately 3 bytes for each character. Most text uses approximately 1
+            tot += len(x) * 2  # UTF-8 uses up to about 3 bytes for each character. Most text uses about 1
         cnt += 1
     return int(tot / max(cnt, 1) * n) + 9 * n
 
@@ -499,9 +499,9 @@ def filter_columns(view: Any, filters: List[Dict[str, Any]], search: Optional[Di
 def _run_filter(job: Job, view: Any, n: int, filters: List[Dict[str, Any]], search: Optional[Dict[str, Any]],
                 by: Tuple[List[int], List[int]], cols: Dict[int, ECol], ready: Dict[int, ECol], allow: Callable[[float], None],
                 old: Optional[ViewState] = None) -> Tuple[Any, int]:
-    """(mask, count) of the filters and the search, for a filter job and for a sort. by: filter_columns().
-    ready: the columns of `cols` that are ready already. allow(ms) raises when the estimated time is too long.
-    old: a state that has all the rows that can pass, else the function examines all rows."""
+    """(mask, count) of the filters and the search, for a filter job and for a sort. by: filter_columns(). ready: the
+    columns of `cols` that are already prepared. allow(ms) raises when the estimated time is too long. old: a state that
+    has all the rows that can pass. Without it, the function checks all rows."""
     t0, paused = time.monotonic(), job.paused_s
     fcols, scols = by
     phase = "search" if search and not filters else "filter"
@@ -603,8 +603,8 @@ def start_profile(view: Any, obj: Any, c: int, kind: str, ctx: Any, busy_check: 
     from .profile import check, profile
     col = engine_columns(view, obj, [c])[c]
     check(col, kind)
-    # A command of the user can change values in place, and no fingerprint shows it. Thus a profile is used
-    # again only before the next command.
+    # A user command can change values in place, and no fingerprint shows it. So the view reuses a profile only until
+    # the next command.
     key = (c, kind, view.checked_gen)
     hit = view.profiles.get(key)
     if hit is not None:

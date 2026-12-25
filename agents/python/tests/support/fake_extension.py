@@ -1,5 +1,5 @@
-"""A small extension side in Python, for agent tests: it listens on a named pipe (Windows) or a Unix
-socket, accepts agents, replies to hello with welcome, and lets the test send requests.
+"""A small extension side in Python, for agent tests. It listens on a named pipe (Windows) or a Unix socket, accepts
+agents and replies to hello with welcome. The test can then send requests.
 
 _winapi makes the Windows named pipes in overlapped mode, so that the test can read and write
 from different threads.
@@ -225,7 +225,7 @@ class FakeExtension:
         try:
             if sys.platform == "win32":
                 import _winapi as w
-                # Wake the ConnectNamedPipe that waits: connect one time.
+                # Wake the ConnectNamedPipe that waits: connect once.
                 try:
                     h = w.CreateFile(self.path, w.GENERIC_READ | w.GENERIC_WRITE, 0, w.NULL, w.OPEN_EXISTING, 0, w.NULL)
                     w.CloseHandle(h)

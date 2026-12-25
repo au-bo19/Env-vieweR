@@ -1,13 +1,13 @@
-# Idle and busy events. Nothing runs on a timer while the session is idle: a poll runs only between a busy
-# event that the flag of VSCodeServer shows and the next idle event.
+# Idle and busy events. Nothing runs on a timer while the session is idle. A poll runs only from a busy event that the
+# flag of VSCodeServer shows until the next idle event.
 #
 # | Session                            | Busy event                                  | Idle event          |
-# | plain REPL, typed input            | the ast_transforms entry of the agent (a side effect) | the next prompt draw |
+# | plain REPL, typed input            | the agent's ast_transforms entry (a side effect) | the next prompt draw |
 # | Julia extension, typed input       | the same                                    | the next prompt draw |
 # | Julia extension, Shift+Enter       | a prompt draw that sees IS_BACKEND_WORKING[] | the poll           |
 #
-# The hooks run on the REPL thread, at each evaluation and each key: they read two flags, put one event at
-# most on a buffered Channel (which never yields), and catch all exceptions.
+# The hooks run on the REPL thread, at each evaluation and each key. They read two flags, put at most one event on a
+# buffered Channel (which never yields), and catch all exceptions.
 
 const VSC_FLAG = Ref{Any}(nothing)        # VSCodeServer.IS_BACKEND_WORKING after the agent finds it
 const WRAPPED_PROMPTS = IdSet{Any}()
