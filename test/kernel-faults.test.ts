@@ -25,7 +25,7 @@ import {
 
 const kpy = kernelPython();
 const julia = CONSOLE_OK ? findTestJulia() : undefined;
-const skip = !kpy ? 'no .venvs/py314-kernel (npm run py:venvs)' : !julia ? 'no Julia found (or not Windows)'
+const skip = !kpy ? 'no .venvs/py314-kernel (npm run py:venvs)' : !julia ? 'no Julia found'
   : !ijuliaEnvReady() ? 'no IJulia environment (node scripts/jl-env.mjs --only kernel)' : false;
 const HOSTILE = path.join(REPO, 'agents', 'julia', 'VarPaneAgent', 'test', 'support', 'Hostile.jl').replaceAll('\\', '/');
 const LINK = 'file:///c%3A/work/model.ipynb';

@@ -1,5 +1,5 @@
 // "Env vieweR: Attach to Session…" end to end: REPLs that started without VARPANE_* variables (a terminal that
-// opened before Env vieweR) in a hidden real console (Windows). The test types the same line that the command types,
+// opened before Env vieweR) in a hidden real console. The test types the same line that the command types,
 // with a real single-use attach file, and makes sure that:
 //   - a session connects, with the expected kind and frontend.
 //   - the attach file is gone (the agent deleted it).
@@ -18,7 +18,7 @@ import {
   type ConsoleRepl,
 } from './support/harness.ts';
 
-const win = CONSOLE_OK; // a real console: console.py on Windows, pty.py on other systems
+const win = CONSOLE_OK; // a real console: console.py on Windows, pty_console.py on other systems
 const julia = win ? findTestJulia() : undefined;
 const kpy = win ? kernelPython('py314-kernel') : undefined;
 const ipython = kpy ? path.join(path.dirname(kpy), process.platform === 'win32' ? 'ipython.exe' : 'ipython') : undefined;
@@ -69,6 +69,9 @@ async function attachCase(opts: {
     assert.equal(conn.hello?.frontend, opts.frontend);
     await until(() => !fs.existsSync(file), 5000, 'the attach file to be deleted');
 
+    // A terminal on Linux echoes text that comes before the prompt, and that text is then on a line of its own.
+    const quiet = norm(line) + norm(opts.nextPrompt);
+    for (let i = 0; i < 100 && !norm(await repl.screen()).includes(quiet); i++) await new Promise((r) => setTimeout(r, 50));
     repl.control(opts.assign);
     const c = conn;
     let names: string[] = [];
@@ -82,7 +85,7 @@ async function attachCase(opts: {
     repl.control(opts.marker);
     await repl.waitText('VP_END', 20000); // made at run time, so that the typed line cannot match
     const screen = await repl.screen();
-    assert.ok(norm(screen).includes(norm(line) + norm(opts.nextPrompt)), `the REPL printed something after the attach line:\n${screen}`);
+    assert.ok(norm(screen).includes(quiet), `the REPL printed something after the attach line:\n${screen}`);
     assert.doesNotMatch(screen, /ERROR|Error|Warning|Traceback|Stacktrace|┌/, screen);
   } finally {
     await repl.quit();
@@ -93,7 +96,7 @@ async function attachCase(opts: {
 
 describe('Attach in a terminal started before Env vieweR', () => {
   test('Julia REPL (no VARPANE_*, no startup line): connects as basic, deletes the file, prints nothing',
-    { skip: julia ? false : 'no Julia found (or not Windows)', timeout: 180000 }, async () => {
+    { skip: julia ? false : 'no Julia found', timeout: 180000 }, async () => {
       const depot = await ensureJuliaAgent(julia!);
       await attachCase({
         start: (srv) => spawnJuliaRepl(srv, julia!, depot, { name: 'attach', noStartup: true, unset: UNSET }),
@@ -112,7 +115,7 @@ describe('Attach in a terminal started before Env vieweR', () => {
     });
 
   test('IPython in a terminal (TerminalInteractiveShell): connects as ipython, deletes the file, prints nothing',
-    { skip: ipython && fs.existsSync(ipython) ? false : 'no IPython in .venvs/py314-kernel (or not Windows)', timeout: 120000 }, async () => {
+    { skip: ipython && fs.existsSync(ipython) ? false : 'no IPython in .venvs/py314-kernel', timeout: 120000 }, async () => {
       await attachCase({
         start: () => spawnConsole([ipython!, '--no-banner', '--colors=NoColor', '--no-confirm-exit'], PY_ENV, UNSET),
         language: 'python', prompt: 'In [1]:', nextPrompt: 'In [2]:', kind: 'repl', frontend: 'ipython',

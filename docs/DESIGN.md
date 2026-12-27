@@ -459,7 +459,7 @@ The agent runs in the user's process, so a crash or a large allocation in the ag
 
 ## Known limits
 
-- **Platforms.** Only Windows 11 is tested. These are not tested: the Linux and macOS console driver (`test/support/pty.py`), the memory readers on a real Linux or macOS system, a 4 GB container, Remote-SSH and WSL.
+- **Platforms.** Windows 11 and Linux (Ubuntu 24.04, x64) are tested. macOS, Remote-SSH, WSL and Dev Containers are not tested. The performance figures come from Windows only.
 - **Julia in a 4 GB container.** A Julia session with DataFrames loaded and the warm-up complete already uses about 2.35 GB. If Julia compiles code at the memory limit, the operating system kills it. The budget does not cover the compiler.
 - **The first open of a Julia table.** The first page takes 255 to 410 ms if the user opens a table in the first seconds after `using DataFrames`, before the first part of the warm-up. The first call into the agent after `using DataFrames` compiles for 350 to 600 ms at the idle event.
 - **Julia job memory.** After a job on 30 million rows, Julia keeps 8 to 9 bytes per row of garbage until a full garbage collection. The view itself keeps 4 bytes per row.

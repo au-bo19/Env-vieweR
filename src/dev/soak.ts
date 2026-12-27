@@ -127,7 +127,10 @@ interface SoakTab {
 
 interface ActionRec { i: number; t: string; ms?: number; action: string; session?: string; ok?: boolean; detail?: unknown }
 interface Finding { t: string; kind: string; session?: string; detail?: unknown; action?: number }
-/** `liveMB`: the heap of Julia in use after the full collection of the checkpoint (only in checkpoint samples of Julia sessions). */
+/**
+ * `liveMB`: the memory in use after the full collection of the checkpoint (only in checkpoint samples): the heap of
+ * Julia, or live_bytes() of bench/soak.py for a Python session on Linux.
+ */
 interface ProcMem { pid: number; privateMB: number | null; workingSetMB: number | null; liveMB?: number }
 interface MemSample {
   t: string; minute: number; checkpoint?: number;
@@ -461,8 +464,8 @@ class Soak {
     }
     try { fs.rmSync(file); } catch { /* already gone */ }
     try {
-      const o = JSON.parse(text) as { last: string | null; helperErrors: string[] };
-      return { ok: true, ms, last: o.last, helper: o.helperErrors };
+      const o = JSON.parse(text) as { last: string | null; helperErrors: string[]; live?: number | null };
+      return { ok: true, ms, last: o.last, helper: o.helperErrors, ...(o.live ? { liveMB: r1(o.live / MB) } : {}) };
     } catch {
       const lines = text.split(/\r?\n/);
       const last = lines.find((l) => l.startsWith('last='))?.slice(5) ?? '';
@@ -1650,6 +1653,11 @@ class Soak {
       await this.api.variables.probe(undefined, 10_000, { type: '' }).catch(() => undefined);
       if (this.scratchDoc) await vscode.window.showTextDocument(this.scratchDoc, { preview: false });
       await sleep(5000);
+      // Python on Linux: the memory in use after the pause, because polars gives its memory back a few seconds late.
+      for (const ss of process.platform === 'linux' ? this.live().filter((x) => x.lang === 'python' && x.key !== 'mock') : []) {
+        const r = await ss.run('', true, 60_000);
+        if (r.liveMB !== undefined) probes[ss.key] = { ...(probes[ss.key] as object), liveMB: r.liveMB };
+      }
       const sample = await this.sample(k);
       for (const [key, p] of Object.entries(probes) as [Key, { liveMB?: number }][]) {
         const a = sample.agents[key];
@@ -1780,8 +1788,9 @@ class Soak {
     // during its life, from its first warm checkpoint (at least one interval after its start: the compiler and the
     // caches warm up first) to its last. A process with fewer than two warm checkpoints is not compared. For Julia, the
     // measure is the heap in use after the full collection of the checkpoint (its private bytes keep the memory that
-    // the collector freed, and change by a few hundred MB in both directions). For the other processes, the measure is
-    // the private bytes. The mock is a test double: the result shows it, but does not judge it.
+    // the collector freed, and change by a few hundred MB in both directions). For Python on Linux, the measure is the
+    // memory in use too, because glibc keeps memory that the worker threads freed (live_bytes() of bench/soak.py). For
+    // the other processes, the measure is the private bytes. The mock is a test double: the result shows it, but does not judge it.
     const cps = this.checkpoints;
     const growth: Record<string, unknown> = {};
     let memOk = true;
@@ -1794,7 +1803,9 @@ class Soak {
         const pids = [...new Set(cps.map((c) => c.sample.agents[key]?.pid).filter((p): p is number => p !== undefined))];
         if (pids.length === 0) continue;
         const julia = key === 'jl' || key === 'ijulia';
-        const measure = (m: ProcMem) => (julia ? m.liveMB ?? null : m.privateMB ?? m.workingSetMB);
+        const pythonLive = !julia && key !== 'mock' && process.platform === 'linux';
+        const live = julia || pythonLive;
+        const measure = (m: ProcMem) => (live ? m.liveMB ?? null : m.privateMB ?? m.workingSetMB);
         const compared: unknown[] = [];
         let worst = -Infinity;
         for (const pid of pids) {
@@ -1806,14 +1817,14 @@ class Soak {
           const d = measure(l.m)! - measure(f.m)!;
           worst = Math.max(worst, d);
           compared.push({ pid, checkpoints: `${f.k}-${l.k}`, firstMB: measure(f.m), lastMB: measure(l.m), growthMB: r1(d),
-            ...(julia ? { privateGrowthMB: r1((l.m.privateMB ?? 0) - (f.m.privateMB ?? 0)) } : {}) });
+            ...(live ? { privateGrowthMB: r1((l.m.privateMB ?? 0) - (f.m.privateMB ?? 0)) } : {}) });
         }
         const judged = key !== 'mock';
         if (judged && worst >= 100) memOk = false;
         // A run of one hour or more must compare each judged session. A shorter run may not be able to do this.
         if (judged && compared.length === 0 && this.minutes >= 60) memOk = false;
         growth[key] = compared.length
-          ? { measure: julia ? 'live heap' : 'private bytes', maxGrowthMB: r1(worst), compared, notCompared: pids.length - compared.length, ...(judged ? {} : { note: 'reported, not judged (test double)' }) }
+          ? { measure: julia ? 'live heap' : pythonLive ? 'memory in use' : 'private bytes', maxGrowthMB: r1(worst), compared, notCompared: pids.length - compared.length, ...(judged ? {} : { note: 'reported, not judged (test double)' }) }
           : { note: 'not compared: no process lived through two warm checkpoints', processes: pids.length };
       }
     } else growth.note = 'fewer than two checkpoints';

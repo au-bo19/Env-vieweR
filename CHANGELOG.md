@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- Env vieweR is now tested on Linux (Ubuntu 24.04), not only on Windows 11. macOS is still not tested.
+
+### Corrected
+
+- Julia, Arrow.jl 3: text columns with a dictionary showed `DataStrings.DataString` in each cell, and a sort on them failed.
+- A preview of a DuckDB relation that took more than 2 seconds printed the progress bar of DuckDB into your terminal.
+- Linux: sorts of Arrow text columns in Python were about three times slower than necessary. So the viewer sometimes asked you first when it did not need to.
+
 ## 0.1.4 (preview), 2026-12-25
 
 ### Changed

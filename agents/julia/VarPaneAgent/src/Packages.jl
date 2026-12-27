@@ -56,7 +56,7 @@ end
 library code, not user code."""
 const TRUSTED_ROOTS = Set{Symbol}([
     :Base, :Core, :LinearAlgebra, :SparseArrays, :Random, :Dates, :Statistics,
-    :CategoricalArrays, :PooledArrays, :Arrow, :SentinelArrays, :DataFrames, :InlineStrings,
+    :CategoricalArrays, :PooledArrays, :Arrow, :DataStrings, :SentinelArrays, :DataFrames, :InlineStrings,
     :WeakRefStrings, :TimeZones, :OrderedCollections, :DataStructures, :FixedPointNumbers,
 ])
 

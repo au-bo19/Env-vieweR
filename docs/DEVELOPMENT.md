@@ -62,7 +62,9 @@ If an environment is missing, the tests that need it do not run.
 | `npm run bench:py`, `npm run bench:jl` | The time from the open command to the first drawn rows, on Python and Julia tables of 30 million rows |
 | `npm run bench:sort` | The time from a header click to the first sorted screen |
 
-The Python checks use `.venvs/py314-new`, `bench/.venv`, or the Python in `VARPANE_INT_PYTHON`. To test with another VS Code, set `VARPANE_INT_CODE` to its command line.
+The Python checks use `.venvs/py314-new`, `bench/.venv`, or the Python in `VARPANE_INT_PYTHON`. To test with another VS Code, set `VARPANE_INT_CODE` to its command line. The checks read the Python, Jupyter and Julia extensions from `~/.vscode/extensions`, or from the folder in `VARPANE_INT_EXTENSIONS`.
+
+On Linux, the `nb` and `soak` suites need `xdotool`, which answers the Jupyter access dialog.
 
 ## Benchmarks
 

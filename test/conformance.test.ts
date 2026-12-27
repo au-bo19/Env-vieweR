@@ -127,7 +127,7 @@ for (const [name, python, preload, missing] of pyRuns) {
 // from a scratch depot, with the standard-v1 fixture (agents/julia/VarPaneAgent/test/support/Fixture.jl): `big`
 // and `small` are virtual tables, served through a test-only adapter and the real page encoder of the agent.
 const julia = CONSOLE_OK ? findTestJulia() : undefined;
-describe(`session conformance (${fixture}): Julia agent`, { skip: julia ? false : 'no Julia found (or not Windows: the console driver is Windows-only)' }, () => {
+describe(`session conformance (${fixture}): Julia agent`, { skip: julia ? false : 'no Julia found' }, () => {
   let srv: TestServer;
   let repl: JuliaRepl;
   let conn: AgentConnection;
@@ -218,7 +218,7 @@ describe(`session conformance (${fixture}): Julia agent`, { skip: julia ? false 
 const kpy = kernelPython();
 const kernelRuns: ['python' | 'julia', string | false][] = [
   ['python', kpy ? false : 'no .venvs/py314-kernel (npm run py:venvs)'],
-  ['julia', !kpy ? 'no .venvs/py314-kernel (npm run py:venvs)' : !julia ? 'no Julia found (or not Windows)' : !ijuliaEnvReady() ? 'no IJulia environment (node scripts/jl-env.mjs --only kernel)' : false],
+  ['julia', !kpy ? 'no .venvs/py314-kernel (npm run py:venvs)' : !julia ? 'no Julia found' : !ijuliaEnvReady() ? 'no IJulia environment (node scripts/jl-env.mjs --only kernel)' : false],
 ];
 for (const [lang, skip] of kernelRuns) {
   describe(`session conformance (${fixture}): ${lang === 'python' ? 'ipykernel' : 'IJulia'} kernel`, { skip }, () => {

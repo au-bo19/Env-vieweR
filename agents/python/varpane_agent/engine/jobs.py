@@ -175,9 +175,10 @@ class Job:
     # ---- parallel work ------------------------------------------------------------------------
 
     def map(self, fn: Callable[[T], R], items: Sequence[T], phase: Optional[str] = None,
-            total: Optional[int] = None, weight: Optional[Callable[[T], int]] = None) -> List[R]:
+            total: Optional[int] = None, weight: Optional[Callable[[T], int]] = None, threads: Optional[int] = None) -> List[R]:
         """fn over the items on the pool. The results are in order. Checks for a cancel and pauses between
-        items. Raises the first error (or Cancelled) after all started items are complete."""
+        items. Raises the first error (or Cancelled) after all started items are complete. `threads`: use fewer threads
+        than the pool has."""
         n = len(items)
         if n == 0:
             return []
@@ -185,7 +186,8 @@ class Job:
         if phase is not None and (self.progress is None or self.progress[2] != phase):
             self.set_progress(0, total if total is not None else n, phase)
         results: List[Any] = [None] * n
-        if THREADS <= 1 or n == 1:
+        limit = THREADS if threads is None else min(threads, THREADS)
+        if limit <= 1 or n == 1:
             done_w = 0
             for i, it in enumerate(items):
                 self.check()
@@ -228,7 +230,7 @@ class Job:
                         finished.set()
                         return
 
-        workers = min(THREADS, n)
+        workers = min(limit, n)
         p = pool()
         for _ in range(workers):
             p.submit(worker)

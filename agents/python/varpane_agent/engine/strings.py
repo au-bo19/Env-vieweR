@@ -17,6 +17,7 @@ or one tie run of an earlier key). `R` maps positions to row numbers.
 from __future__ import annotations
 
 import os
+import sys
 from typing import Any, List, Optional, Tuple
 
 from .columns import ArrowStr, np_mod, pa_mod, pc_mod
@@ -28,6 +29,10 @@ BATCH = 1 << 15
 FULL_FROM = 4          # the levels of 8 bytes before a full comparison (32 bytes)
 BOUNCE_ROWS = 1 << 18
 ALL_ONES = 0xFFFFFFFFFFFFFFFF
+# The threads that refine tie runs. This step makes many short numpy calls, and each one releases the GIL and takes it
+# again. On Linux, the other threads sleep and wake up for each call: on 4 million rows, 8 threads need 1.7 s, 1 or 2
+# threads 0.5 s (measured on the kernel of WSL 2). On Windows, more threads are faster.
+REFINE_THREADS = 2 if sys.platform == "linux" else None
 
 
 class StrCol:
@@ -257,12 +262,12 @@ def _argsort(job: Job, col: StrCol) -> Any:
         lens = runs[:, 1] - runs[:, 0]
         cut = np.searchsorted(np.cumsum(lens), np.arange(batch, int(lens.sum()) + batch, batch))
         groups = [g for g in np.split(runs, np.unique(cut[cut < len(runs)])) if len(g)]
-        out = [b for b in job.map(lambda g: refine_local(perm, g, level), groups, "refine") if len(b)]
+        out = [b for b in job.map(lambda g: refine_local(perm, g, level), groups, "refine", threads=REFINE_THREADS) if len(b)]
         return np.concatenate(out) if out else np.zeros((0, 3), np.int64)
 
     key = _keys(job, col, 0)
     perm, left = sample_argsort(job, lambda idx: key[idx], col.m, None, False,
-                                lambda out, runs: refine_local(out, runs, 1, bounce=True))
+                                lambda out, runs: refine_local(out, runs, 1, bounce=True), bucket_threads=REFINE_THREADS)
     del key
     while len(left):
         job.check()

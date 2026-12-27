@@ -14,7 +14,7 @@ Windows: GlobalMemoryStatusEx (ullAvailPhys, and ullAvailPageFile = the commit t
           MemoryError safety net covers that case.
 Linux:   MemAvailable of /proc/meminfo. The cgroup v2 memory.max / memory.current of the cgroup of this process
           and its parents (or v1 memory.limit_in_bytes / memory.usage_in_bytes), with inactive_file counted
-          as reclaimable. (Tested on fake trees only.)
+          as reclaimable. (Version 1 is tested on fake trees only.)
 macOS:   host_statistics64(HOST_VM_INFO64): free + inactive + purgeable pages. hw.memsize. (Not tested.)
 """
 from __future__ import annotations

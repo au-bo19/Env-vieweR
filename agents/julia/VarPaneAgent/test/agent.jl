@@ -267,9 +267,11 @@ end
             put(ns)
             vid = opened(s, path)
             @test !s.views.views[vid].derived && isempty(idle(s))
+            GC.enable(false)                                    # the old table is alive until a collection
             put(ns)
             @test idle(s) == [(vid, "data_changed")]
-            @test page(s, vid, 0, 2, [0])[2][0] == [1.0, 2.0]   # the old table is alive until a collection
+            @test page(s, vid, 0, 2, [0])[2][0] == [1.0, 2.0]
+            GC.enable(true)
             gc()
             @test V.view_obj(s.views.views[vid]) === nothing    # the view does not keep it alive
             @test isempty(idle(s))                              # one event for one change

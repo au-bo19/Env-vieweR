@@ -17,6 +17,9 @@ Stop: `interrupt()` of the connection. It stops all queries in a few millisecond
 query then stops at the end of its batch. An interrupt before the start of a query has no effect, so the agent sends it
 again until the query stops.
 
+Progress bar: in an interactive session, DuckDB prints a progress bar for a query of more than 2 seconds. The agent
+turns it off during its own queries, so that nothing goes into the user's terminal.
+
 The preview uses no data library: DuckDB gives Python values, and dates and times as integers (adapters/rows_.py).
 
 Estimate: DuckDB counts the rows and adds up the lengths of the text in one query. The quick mode does this only for
@@ -60,13 +63,14 @@ class NoPreview:
 
 class _Run:
     """A query of the agent on a user connection."""
-    __slots__ = ("con", "done", "stopped", "given_back")
+    __slots__ = ("con", "done", "stopped", "given_back", "ending")
 
     def __init__(self, con: Any) -> None:
         self.con = con
         self.done = threading.Event()
         self.stopped = False
         self.given_back = False  # a user command starts
+        self.ending = False  # the queries are complete: only the progress bar setting is left
 
     def step(self) -> None:
         """Before each query: an interrupt between two queries has no effect."""
@@ -76,10 +80,27 @@ class _Run:
     def interrupt(self) -> None:
         self.stopped = True
         try:
-            if not self.done.is_set():
+            if not self.done.is_set() and not self.ending:
                 self.con.interrupt()
         except BaseException:
             pass
+
+    def hide_bar(self) -> bool:
+        """Turns off the progress bar of the connection. True when it was on."""
+        q = "SELECT current_setting('enable_progress_bar') AND NOT current_setting('lock_configuration')"
+        if not self.con.sql(q).fetchall()[0][0]:
+            return False
+        self.con.sql("SET enable_progress_bar = false")
+        return True
+
+    def show_bar(self) -> None:
+        self.ending = True
+        for _ in range(20):  # an interrupt that was sent just before can still stop this statement
+            try:
+                self.con.sql("SET enable_progress_bar = true")
+                return
+            except BaseException:
+                time.sleep(0.001)
 
 
 _runs: Set[_Run] = set()
@@ -104,10 +125,14 @@ def _on_connection(job: Job, con: Any, fn: Callable[[_Run], Any], limit_s: Optio
     run = _Run(con)
 
     def body() -> None:
+        bar = False
         try:
+            bar = run.hide_bar()
             r = (fn(run), None)
         except BaseException as e:  # noqa: BLE001 - the job gets the error
             r = (None, e)
+        if bar:
+            run.show_bar()
         box.append(r)
         run.done.set()
         _runs.discard(run)

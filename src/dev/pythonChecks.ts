@@ -129,7 +129,7 @@ export class NativeReplServer {
 }
 
 export function pythonServerPath(): string | undefined {
-  const dir = path.join(os.homedir(), '.vscode', 'extensions');
+  const dir = process.env.VARPANE_INT_EXTENSIONS ?? path.join(os.homedir(), '.vscode', 'extensions');
   try {
     const found = fs.readdirSync(dir).filter((d) => d.startsWith('ms-python.python-')).sort()
       .map((d) => path.join(dir, d, 'python_files', 'python_server.py')).filter((p) => fs.existsSync(p));

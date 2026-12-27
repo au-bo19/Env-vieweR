@@ -182,7 +182,7 @@ Runners (`test/conformance.test.ts`):
 - The mock agent.
 - The Python agent, in a real basic REPL that the shim loads, with the fixture from `agents/python/tests/support/fixture.py`. There, `big` and `small` are virtual tables. A test-only adapter computes each page with the same `mix()` and `cell()`, and writes it with the agent's real page encoder. The cases run twice: with the standard library only, and with numpy loaded.
 - `npm run conformance:py:real` runs the same cases with `big` as a real pandas 3 table of 30,000,000 × 30, then as a polars 2 table. This needs about 7 GB of RAM.
-- The Julia agent, in a real Julia REPL in a hidden console (`test/support/console.py`, Windows). The `startup.jl` line loads the agent from a scratch depot. The fixture is `agents/julia/VarPaneAgent/test/support/Fixture.jl`. There, `big` and `small` are also virtual tables.
+- The Julia agent, in a real Julia REPL in a hidden console (`test/support/console.py` on Windows, `test/support/pty_console.py` on Linux and macOS). The `startup.jl` line loads the agent from a scratch depot. The fixture is `agents/julia/VarPaneAgent/test/support/Fixture.jl`. There, `big` and `small` are also virtual tables.
 - `npm run conformance:jl:real` runs the same cases with `big` as a real DataFrame of 30,000,000 × 30. Its `ZonedDateTime` columns are in ms, so the runner compares them as ms (`datetimeColumnsInMs`).
 - ipykernel and IJulia kernels.
 

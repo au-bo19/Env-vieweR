@@ -125,7 +125,7 @@ if (want('python')) {
     });
   }
 }
-if (want('julia') && julia && process.platform === 'win32') {
+if (want('julia') && julia && h.CONSOLE_OK) {
   await paramTarget('params-julia', async (srv) => {
     const depot = await h.ensureJuliaAgent(julia);
     const repl = h.spawnJuliaRepl(srv, julia, depot, { name: 'fuzz-long' });

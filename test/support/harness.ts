@@ -207,8 +207,8 @@ export function spawnPythonRepl(srv: { path: string; token: string }, python: st
 
 export const JL_SCRATCH = path.join(REPO, '.cache', 'julia-test');
 export const JL_FIXTURE = path.join(REPO, 'agents', 'julia', 'VarPaneAgent', 'test', 'support', 'Fixture.jl');
-/** A real console: Windows (console.py), or a pseudo-terminal on Linux and macOS (pty.py). */
-const CONSOLE_DRIVER = path.join(REPO, 'test', 'support', process.platform === 'win32' ? 'console.py' : 'pty.py');
+/** A real console: Windows (console.py), or a pseudo-terminal on Linux and macOS (pty_console.py). */
+const CONSOLE_DRIVER = path.join(REPO, 'test', 'support', process.platform === 'win32' ? 'console.py' : 'pty_console.py');
 /** True when spawnConsole works here. */
 export const CONSOLE_OK = process.platform === 'win32' || process.platform === 'linux' || process.platform === 'darwin';
 
@@ -249,7 +249,7 @@ export interface JuliaRepl extends ConsoleRepl {
 }
 
 /**
- * Any program in a real console (test/support/console.py on Windows, pty.py on Linux and macOS). `control(line)` types a
+ * Any program in a real console (test/support/console.py on Windows, pty_console.py on Linux and macOS). `control(line)` types a
  * line and Enter. `unset` removes variables from the inherited environment.
  */
 export function spawnConsole(argv: string[], env: Record<string, string>, unset: string[] = []): ConsoleRepl {
@@ -277,7 +277,7 @@ export function spawnConsole(argv: string[], env: Record<string, string>, unset:
 }
 
 /**
- * A real Julia REPL in a real console (console.py, or pty.py on other systems than Windows). The startup.jl line loads
+ * A real Julia REPL in a real console (console.py, or pty_console.py on other systems than Windows). The startup.jl line loads
  * the agent from a scratch user depot, with the agent precompiled in a scratch Env vieweR depot.
  * `control(line)` types a line and Enter.
  */

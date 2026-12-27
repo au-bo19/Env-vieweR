@@ -5,9 +5,11 @@ The driver types one line for each action into a Python session (terminal REPL, 
 session, the driver did not cause it, and the soak test counts it. Each variable that the driver makes has a name sk_*.
 The reference tables are ref_pandas, ref_polars and nr_pandas (5M x 20, bench/frames.py).
 """
+import ctypes
 import gc
 import json
 import os
+import re
 import sys
 import time
 
@@ -116,13 +118,36 @@ def reset(g):
     gc.collect()
 
 
+def live_bytes():
+    """The private memory in use, on Linux: the resident anonymous memory without the free memory that glibc keeps.
+
+    glibc has one arena for each worker thread and keeps much of the memory that a thread freed. So the private bytes go
+    up and down by more than 100 MB, but the memory in use stays the same. Only the free blocks of glibc are left out. All
+    other memory counts (Arrow, polars, the objects of Python, malloc blocks in use), so a leak there still shows.
+    None on other systems."""
+    if sys.platform != "linux":
+        return None
+    try:
+        class Info(ctypes.Structure):
+            _fields_ = [(n, ctypes.c_size_t) for n in ("arena", "ordblks", "smblks", "hblks", "hblkhd", "usmblks",
+                                                       "fsmblks", "uordblks", "fordblks", "keepcost")]
+        mallinfo2 = ctypes.CDLL(None).mallinfo2  # glibc 2.33
+        mallinfo2.restype = Info
+        free = mallinfo2().fordblks  # in all arenas
+        with open("/proc/self/status", encoding="ascii", errors="replace") as f:
+            anon = int(re.search(r"RssAnon:\s+(\d+) kB", f.read())[1]) * 1024
+    except (OSError, AttributeError, TypeError):
+        return None
+    return max(0, anon - free)
+
+
 def probe(g, path):
     """The one-line liveness probe: writes the data that the driver checks (an exception left in the session, the errors
     of the driver's helpers) to `path`, from the session's thread."""
     last = getattr(sys, "last_exc", None) or getattr(sys, "last_value", None)
     with open(path + ".tmp", "w", encoding="utf-8") as f:
         json.dump({"pid": os.getpid(), "last": None if last is None else repr(last)[:500],
-                   "helperErrors": g.get("_sk_errors", [])[:20], "t": time.time()}, f)
+                   "helperErrors": g.get("_sk_errors", [])[:20], "t": time.time(), "live": live_bytes()}, f)
     os.replace(path + ".tmp", path)
     # Reported once: the next probe sees only the exceptions and helper errors that occurred after this probe.
     g.pop("_sk_errors", None)

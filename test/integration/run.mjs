@@ -10,6 +10,8 @@
 // extensions of the user. The window closes automatically. The results go to bench/results/ (the file name starts with
 // the suite: integration-, grid-, open-py-, and so on). The Python checks use .venvs/py314-new (or bench/.venv, or
 // VARPANE_INT_PYTHON).
+// Environment variables: VARPANE_INT_CODE (another VS Code), VARPANE_INT_EXTENSIONS (the folder with the installed
+// Python, Jupyter and Julia extensions, default ~/.vscode/extensions). On Linux, the nb and soak suites need xdotool.
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -61,12 +63,19 @@ if (!python) console.warn('no Python venv found for the Python checks: run node 
 
 // VARPANE_INT_CODE: the command line of another VS Code (for the oldest supported version:
 // .cache/vscode-1.95/VSCode-1.95.3/bin/code.cmd).
-const codeCmd = process.env.VARPANE_INT_CODE ? `"${process.env.VARPANE_INT_CODE}"` : 'code';
+const codeExe = process.env.VARPANE_INT_CODE ?? 'code';
+/**
+ * The spawn arguments that start VS Code. On Windows, `code` is a .cmd script, so it needs a shell: give it one command
+ * line with quotes. Other systems get the list of arguments, without a shell.
+ */
+const codeSpawn = (list, opts) => (process.platform === 'win32'
+  ? [[codeExe, ...list].map((a) => (/^(--|code$)/.test(a) ? a : `"${a}"`)).join(' '), [], { ...opts, shell: true }]
+  : [codeExe, list, opts]);
 // --vsix <file>: install the extension from a package (scripts/package.mjs --test) into the temporary profile,
 // instead of a run from this folder. The installed package must pass npm run integration.
 const vsix = opt('vsix') ? path.resolve(opt('vsix')) : undefined;
 if (vsix) {
-  const r = spawnSync(`${codeCmd} --user-data-dir "${udd}" --extensions-dir "${exts}" --install-extension "${vsix}"`, { stdio: 'inherit', shell: true });
+  const r = spawnSync(...codeSpawn(['--user-data-dir', udd, '--extensions-dir', exts, '--install-extension', vsix], { stdio: 'inherit' }));
   if (r.status !== 0) {
     console.error(`FAIL: could not install ${vsix}`);
     process.exit(1);
@@ -82,7 +91,11 @@ if (suite === 'nb' || suite === 'soak') {
   const soak = suite === 'soak';
   const minutes = Number(opt('minutes') ?? 10);
   const { spawn } = await import('node:child_process');
-  const installed = path.join(os.homedir(), '.vscode', 'extensions');
+  if (process.platform === 'linux' && spawnSync('xdotool', ['version']).status !== 0) {
+    console.error('FAIL: xdotool is necessary to answer the Jupyter access dialog (sudo apt install xdotool)');
+    process.exit(1);
+  }
+  const installed = process.env.VARPANE_INT_EXTENSIONS ?? path.join(os.homedir(), '.vscode', 'extensions');
   // Copies only: the script reads the extensions folder of the user and does not write to it.
   for (const prefix of ['ms-toolsai.jupyter-2', 'ms-toolsai.jupyter-renderers-', 'ms-python.python-', 'ms-python.vscode-python-envs-']) {
     const dir = fs.readdirSync(installed).filter((d) => d.startsWith(prefix)).sort().pop();
@@ -118,7 +131,7 @@ if (suite === 'nb' || suite === 'soak') {
   console.log(`starting VS Code for the ${suite} suite; keep its window visible. When the Jupyter access dialog is expected,`);
   console.log('this script brings the window to the front and presses Enter (Allow): the window takes the focus for a moment.');
   const t0 = Date.now();
-  const child = spawn([codeCmd, ...[...args, ws].map((a) => (a.startsWith('--') ? a : `"${a}"`))].join(' '), {
+  const child = spawn(...codeSpawn([...args, ws], {
     env: {
       ...process.env, ...jenv, VARPANE_INTEGRATION_OUT: out, VARPANE_INTEGRATION_CLOSE: '1', VARPANE_INTEGRATION_SUITE: suite,
       ...(soak ? {
@@ -131,10 +144,12 @@ if (suite === 'nb' || suite === 'soak') {
       ...(python ? { VARPANE_INT_PYTHON: python } : {}),
       ...(process.env.VARPANE_INT_JULIA ? { VARPANE_INT_JULIA: process.env.VARPANE_INT_JULIA } : {}),
     },
-    stdio: 'inherit', shell: process.platform === 'win32',
-  });
-  const pressEnter = () => spawnSync('powershell.exe', ['-NoProfile', '-Command',
-    `Add-Type -AssemblyName System.Windows.Forms; $w = New-Object -ComObject WScript.Shell; $null = $w.AppActivate('${path.basename(ws)}'); Start-Sleep -Milliseconds 400; [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')`]);
+    stdio: 'inherit',
+  }));
+  const pressEnter = () => (process.platform === 'linux'
+    ? spawnSync('xdotool', ['search', '--onlyvisible', '--name', path.basename(ws), 'windowactivate', '--sync', 'sleep', '0.4', 'key', 'Return'], { stdio: 'inherit' })
+    : spawnSync('powershell.exe', ['-NoProfile', '-Command',
+    `Add-Type -AssemblyName System.Windows.Forms; $w = New-Object -ComObject WScript.Shell; $null = $w.AppActivate('${path.basename(ws)}'); Start-Sleep -Milliseconds 400; [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')`]));
   const poll = setInterval(() => {
     for (const f of fs.readdirSync(mark)) {
       console.log(`Jupyter access prompt expected (${fs.readFileSync(path.join(mark, f), 'utf8')}): pressing Enter`);
@@ -180,8 +195,7 @@ console.log(suite === 'grid'
   ? 'starting VS Code for the grid benchmark. Keep its window visible (requestAnimationFrame stops when it is covered)...'
   : 'starting VS Code. The window closes when the check finishes...');
 const t = Date.now();
-// On Windows, `code` is a .cmd script, so it needs a shell. Give it one command line with quotes.
-const r = spawnSync([codeCmd, ...args.map((a) => (a.startsWith('--') ? a : `"${a}"`))].join(' '), {
+const r = spawnSync(...codeSpawn(args, {
   env: {
     ...process.env, VARPANE_INTEGRATION_OUT: out, VARPANE_INTEGRATION_CLOSE: '1',
     ...(vsix ? { VARPANE_INT_REPO: repo } : {}),
@@ -191,9 +205,8 @@ const r = spawnSync([codeCmd, ...args.map((a) => (a.startsWith('--') ? a : `"${a
     ...(process.env.VARPANE_INT_JULIA ? { VARPANE_INT_JULIA: process.env.VARPANE_INT_JULIA } : {}),
   },
   stdio: 'inherit',
-  shell: process.platform === 'win32',
   timeout: (suite === 'grid' || suite === 'sort' ? 40 : suite === 'py' || suite === 'jl' ? 25 : 20) * 60 * 1000,
-});
+}));
 console.log(`VS Code exited (${r.status ?? r.error}) after ${Math.round((Date.now() - t) / 1000)} s`);
 if (!fs.existsSync(out)) {
   console.error('FAIL: no result file was written');

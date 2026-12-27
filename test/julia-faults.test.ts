@@ -1,4 +1,4 @@
-// The fault-injection tests, end to end: a real Julia REPL (hidden console, Windows) that the startup.jl line loads,
+// The fault-injection tests, end to end: a real Julia REPL (hidden console) that the startup.jl line loads,
 // with the hostile values of agents/julia/VarPaneAgent/test/support/Hostile.jl. Each request goes over the socket.
 // After that, the REPL must still work, show no error, warning or stack trace, and have a clean error state. The agent
 // must never call the forbidden methods.
@@ -11,7 +11,7 @@ import { CONSOLE_OK, ensureJuliaAgent, findTestJulia, REPO, sleep, spawnJuliaRep
 const HOSTILE = path.join(REPO, 'agents', 'julia', 'VarPaneAgent', 'test', 'support', 'Hostile.jl').replaceAll('\\', '/');
 const julia = CONSOLE_OK ? findTestJulia() : undefined;
 
-describe('Julia fault injection in a real REPL', { skip: julia ? false : 'no Julia found (or not Windows)' }, () => {
+describe('Julia fault injection in a real REPL', { skip: julia ? false : 'no Julia found' }, () => {
   let srv: TestServer;
   let repl: JuliaRepl;
   let conn: AgentConnection;

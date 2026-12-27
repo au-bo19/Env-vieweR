@@ -4,7 +4,7 @@ Env vieweR shows the variables of your Julia and Python sessions in the side bar
 
 Env vieweR works like the Environment pane of RStudio. You can use it with a Python or Julia REPL, a notebook or the Interactive Window. The **Variables** pane shows the contents of your session: names, types, sizes and short values. It updates after each command. When you open a data frame, the table viewer shows it. The viewer scrolls through large tables smoothly. It can also sort, filter and search the rows while your session keeps working.
 
-> **Preview.** This is version 0.1. It is tested on Windows 11 only, not on Linux or macOS (see [Limits](#limits)).
+> **Preview.** This is version 0.1. It is tested on Windows 11 and Linux, but not on macOS (see [Limits](#limits)).
 
 ## Supported sessions
 
@@ -157,7 +157,7 @@ A change to `envViewer.memoryReserveMB` or `envViewer.slowOperationSeconds` appl
 ## Limits
 
 - **Local sessions only.** Env vieweR does not support remote Jupyter servers. Remote-SSH, WSL and Dev Containers should work, because the extension runs on the same machine as your sessions, but they are not tested.
-- **Tested on Windows 11 only,** with Python 3.9 to 3.14 and Julia 1.10 and 1.13. Linux and macOS are not tested.
+- **Tested on Windows 11 and Linux (Ubuntu 24.04),** with Python 3.9 to 3.14 and Julia 1.10 and 1.13. macOS is not tested.
 - **Changes in place** (`df.iloc[0, 1] = 5`) do not show immediately in an open table, and the tab does not tell you about them. The next sort uses the current data. It also applies an active filter again if you ran code after the filter. A new filter uses the current data too, but it keeps the order of the last sort. To apply the same filter again, press **Enter** in its box or in the search box. If you change single cells of a pandas `object` string column (`df.loc[0, "s"] = "x"`), a sort or filter may still use the old text. In that case, open the table again. The tab does notice when you assign a new value to the name.
 - **Columns of Python objects** (pandas `object` strings): Env vieweR converts these columns the first time that you sort them. On large tables, this takes a few seconds.
 - **Julia:** The pane only shows variables in `Main`, not in other modules. The Pkg prompt does not tell Env vieweR when a command starts or stops.

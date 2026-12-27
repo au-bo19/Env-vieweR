@@ -234,7 +234,7 @@ async function gridSmokeJulia(t: OpenedTable, out: Record<string, unknown>, chec
 // ---- the VSCodeServer path: terminalserver.jl with the JSON-RPC pipe of this module ------------------
 
 function juliaExtensionDir(): string | undefined {
-  const dir = path.join(os.homedir(), '.vscode', 'extensions');
+  const dir = process.env.VARPANE_INT_EXTENSIONS ?? path.join(os.homedir(), '.vscode', 'extensions');
   try {
     return fs.readdirSync(dir).filter((d) => d.startsWith('julialang.language-julia-')).sort()
       .map((d) => path.join(dir, d)).filter((p) => fs.existsSync(path.join(p, 'scripts', 'terminalserver', 'terminalserver.jl'))).at(-1);

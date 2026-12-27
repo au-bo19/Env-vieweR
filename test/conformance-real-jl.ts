@@ -8,13 +8,13 @@ import path from 'node:path';
 import type { AgentConnection } from '../src/ipc/connection.ts';
 import { datetimeColumnsInMs, loadSessionCases, runCase } from './conformance/session-runner.ts';
 import { realSortTests } from './conformance/real-sort.ts';
-import { ensureJuliaAgent, findTestJulia, JL_FIXTURE, REPO, sleep, spawnJuliaRepl, startServer, type JuliaRepl, type TestServer } from './support/harness.ts';
+import { CONSOLE_OK, ensureJuliaAgent, findTestJulia, JL_FIXTURE, REPO, sleep, spawnJuliaRepl, startServer, type JuliaRepl, type TestServer } from './support/harness.ts';
 
 const { fixture, cases } = loadSessionCases();
 const pkgDepot = path.join(REPO, '.cache', 'julia-depot');
 const testEnv = path.join(pkgDepot, 'environments', 'varpane-test');
-const julia = process.platform === 'win32' ? findTestJulia() : undefined;
-const skip = !julia ? 'no Julia (or not Windows)' : !fs.existsSync(path.join(testEnv, 'Manifest.toml')) ? 'no scratch environment: npm run jl:env' : false;
+const julia = CONSOLE_OK ? findTestJulia() : undefined;
+const skip = !julia ? 'no Julia found' : !fs.existsSync(path.join(testEnv, 'Manifest.toml')) ? 'no scratch environment: npm run jl:env' : false;
 // The columns of the 30-column table whose kind is dt_tz (CYCLE in agents/mock/table.ts).
 const DT_COLS = new Set([4, 14, 24]);
 

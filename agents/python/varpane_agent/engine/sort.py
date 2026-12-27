@@ -154,7 +154,8 @@ def tie_runs(tie: Any) -> Any:
 
 
 def sample_argsort(job: Job, kf: Callable[[Any], Any], n: int, rows: Any = None, want_runs: bool = False,
-                   on_ties: Optional[Callable[[Any, Any], Any]] = None, phase: str = "sort") -> Tuple[Any, Any]:
+                   on_ties: Optional[Callable[[Any, Any], Any]] = None, phase: str = "sort",
+                   bucket_threads: Optional[int] = None) -> Tuple[Any, Any]:
     """A stable ascending argsort by kf, as int32 row numbers (the rows of `rows`, in that order for ties.
     The default is 0..n-1). Returns (perm, runs), where runs are [start, end) slices of perm whose keys are
     equal (when want_runs is true). The task of each bucket calls on_ties(out, runs) instead."""
@@ -228,7 +229,7 @@ def sample_argsort(job: Job, kf: Callable[[Any], Any], n: int, rows: Any = None,
             return on_ties(out, runs)
         return runs if want_runs else _no_runs()
 
-    r = [x for x in job.map(sort_bucket, list(range(nb)), phase, n, lambda bi: int(total[bi])) if x is not None and len(x)]
+    r = [x for x in job.map(sort_bucket, list(range(nb)), phase, n, lambda bi: int(total[bi]), bucket_threads) if x is not None and len(x)]
     return out, (np.concatenate(r) if r else _no_runs())
 
 

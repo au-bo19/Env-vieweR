@@ -250,6 +250,24 @@ class Preview(DuckBase):
             self.answer(ctx)
         self.assertEqual(c.exception.code, "BUSY")
 
+    def test_no_progress_bar_in_the_terminal_of_the_user(self):
+        # DuckDB turns on its progress bar in an interactive session (here: python -c).
+        code = ("import sys, time; sys.path.insert(0, sys.argv[1]); import duckdb\n"
+                "from varpane_agent.engine import lazy_duckdb\n"
+                "from varpane_agent.service import Service\n"
+                "bar = lambda: duckdb.sql(\"SELECT current_setting('enable_progress_bar')\").fetchall()[0][0]\n"
+                "assert bar(), 'the session is not interactive'\n"
+                "duckdb.sql('SET progress_bar_time = 10')\n"
+                f"s = Service(lambda: {{'q': duckdb.sql('{SLOW}')}})\n"
+                "for _ in range(5):\n"
+                "    s.handle('open_view', {'path': [{'name': 'q'}], 'preview': True}); time.sleep(0.3)\n"
+                "    assert lazy_duckdb._runs, 'the query runs'\n"
+                "    lazy_duckdb.give_back_connections()\n"
+                "    assert bar(), 'the setting of the user is back'\n"
+                "print('end')")
+        r = subprocess.run([sys.executable, "-I", "-c", code, os.path.join(HERE, "..")], capture_output=True, text=True, encoding="utf-8", timeout=60)
+        self.assertEqual((r.returncode, r.stdout.strip(), r.stderr.strip()), (0, "end", ""))
+
     def test_the_session_can_exit_during_a_query(self):
         code = ("import sys, time; sys.path.insert(0, sys.argv[1]); import duckdb\n"
                 "from varpane_agent.service import Service\n"

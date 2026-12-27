@@ -201,7 +201,11 @@ function _cat_snapshot(@nospecialize(v::AbstractVector), info::Dict{String,Any})
     refs = ref_array(v)
     ax = axes(pool, 1)
     off = first(ax)
-    vals = Any[pool[k] for k in ax]
+    # Not a comprehension over ax: the pool of Arrow 3 has the axis 0:n-1, and then the result needs OffsetArrays.
+    vals = Vector{Any}(undef, length(ax))
+    for (j, k) in enumerate(ax)
+        vals[j] = pool[k]
+    end
     # The rank of each pool slot: CategoricalArrays in level order (its pool), other types by value.
     isca = root_name(typeof(v)) === :CategoricalArrays
     ordered_slots = if isca
